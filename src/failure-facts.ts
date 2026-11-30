@@ -109,6 +109,20 @@ function thrownAt(cause: Error): string | undefined {
         .slice(0, 160);
 }
 
+const nameSchema = z.string().regex(/^[A-Za-z_$][\w$.]{0,63}$/u);
+
+type Read<Value> =
+  Readonly<{ kind: "read"; value: Value }> | Readonly<{ kind: "unreadable" }>;
+
+/** One read of a possibly hostile error: a getter that throws is `unreadable`, never a rejection. */
+function read<Value>(from: () => Value): Read<Value> {
+  try {
+    return { kind: "read", value: from() };
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
 /** What a failure says about itself without its message: classes and places, never text. */
 export type FailureFacts = {
   /** A closed category read from the message of a driver or storage error. */
@@ -132,29 +146,20 @@ export function describeFailureFacts(
   located: boolean,
 ): FailureFacts {
   const facts: FailureFacts = {};
-  const storage = storageCategorySchema.safeParse(cause);
-  if (storage.success) facts.storageCategory = storage.data;
+  // Each fact is its own read: a getter that throws costs that fact only.
+  const storage = read(() => storageCategorySchema.safeParse(cause));
+  if (storage.kind === "read" && storage.value.success)
+    facts.storageCategory = storage.value.data;
   if (!located) return facts;
-  if (emptyMessageSchema.safeParse(cause).success) facts.emptyMessage = true;
-  const code = withCodeSchema.safeParse(cause);
-  if (code.success) facts.errorCode = code.data.code;
-  const site = thrownAt(cause);
-  if (site !== undefined) facts.thrownAt = site;
+  const empty = read(() => emptyMessageSchema.safeParse(cause).success);
+  if (empty.kind === "read" && empty.value) facts.emptyMessage = true;
+  const code = read(() => withCodeSchema.safeParse(cause));
+  if (code.kind === "read" && code.value.success)
+    facts.errorCode = code.value.data.code;
+  const site = read(() => thrownAt(cause));
+  if (site.kind === "read" && site.value !== undefined)
+    facts.thrownAt = site.value;
   return facts;
-}
-
-const nameSchema = z.string().regex(/^[A-Za-z_$][\w$.]{0,63}$/u);
-
-type Read<Value> =
-  Readonly<{ kind: "read"; value: Value }> | Readonly<{ kind: "unreadable" }>;
-
-/** One read of a possibly hostile error: a getter that throws is `unreadable`, never a rejection. */
-function read<Value>(from: () => Value): Read<Value> {
-  try {
-    return { kind: "read", value: from() };
-  } catch {
-    return { kind: "unreadable" };
-  }
 }
 
 /** One error and its causes as an event may carry them: class, facts, nested cause. */
@@ -170,15 +175,18 @@ export type FailureChain = FailureFacts & {
 /**
  * {@link describeFailureFacts} for an error and its nested causes, always
  * located. It never throws: a getter on the error that throws (name, stack,
- * message, cause) costs that one fact, not the answer its caller is giving.
+ * message, cause) costs that one fact, not the answer its caller is giving or
+ * the facts read from the other properties.
  */
 export function describeFailureChain(cause: unknown, depth = 0): FailureChain {
+  // Even the class test reads the prototype, which a hostile proxy can refuse.
+  const isError = read(() => cause instanceof Error);
+  if (isError.kind !== "read" || !isError.value) return { kind: "non-error" };
   if (!(cause instanceof Error)) return { kind: "non-error" };
   const chain: FailureChain = { kind: "error" };
   const name = read(() => nameSchema.safeParse(cause.name));
   if (name.kind === "read" && name.value.success) chain.name = name.value.data;
-  const facts = read(() => describeFailureFacts(cause, true));
-  if (facts.kind === "read") Object.assign(chain, facts.value);
+  Object.assign(chain, describeFailureFacts(cause, true));
   const wrapped = read(() => cause.cause);
   if (wrapped.kind === "read" && wrapped.value !== undefined && depth < 3)
     chain.cause = describeFailureChain(wrapped.value, depth + 1);

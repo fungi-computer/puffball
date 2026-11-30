@@ -106,7 +106,7 @@ function describeFailureChain(cause, depth?): FailureChain;
 [describeFailureFacts](#describefailurefacts) for an error and its nested
 causes, always located. It never throws: a getter on the error that throws
 (name, stack, message, cause) costs that one fact, not the answer its caller is
-giving.
+giving or the facts read from the other properties.
 
 #### Parameters
 

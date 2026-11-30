@@ -143,3 +143,52 @@ it.each([
   failure.name = name;
   expect(describeFailureChain(failure).name).toBe(expected);
 });
+
+it("keeps every fact whose own read works when another property throws", () => {
+  const withGetter = (property: "stack" | "message" | "name") => {
+    const failure = Object.assign(
+      new Error("D1_ERROR: Network connection lost."),
+      { code: "ECONNRESET" },
+    );
+    Object.defineProperty(failure, property, {
+      get() {
+        throw new Error("hostile getter");
+      },
+    });
+    return failure;
+  };
+  // A throwing stack costs the frame only.
+  expect(describeFailureChain(withGetter("stack"))).toEqual({
+    kind: "error",
+    name: "Error",
+    storageCategory: "reset",
+    errorCode: "ECONNRESET",
+  });
+  // A throwing message costs the category and the frame (the stack header
+  // reads it), not the driver code or the class.
+  expect(describeFailureChain(withGetter("message"))).toEqual({
+    kind: "error",
+    name: "Error",
+    errorCode: "ECONNRESET",
+  });
+  // A throwing name costs the class and the frame, not the category or code.
+  expect(describeFailureChain(withGetter("name"))).toEqual({
+    kind: "error",
+    storageCategory: "reset",
+    errorCode: "ECONNRESET",
+  });
+  // describeFailureFacts is safe on its own, for callers that read one error.
+  expect(describeFailureFacts(withGetter("stack"), true)).toEqual({
+    storageCategory: "reset",
+    errorCode: "ECONNRESET",
+  });
+});
+
+it("treats a value that refuses the class test as not an error, never a rejection", () => {
+  const refusing = new Proxy(new Error("x"), {
+    getPrototypeOf() {
+      throw new Error("hostile prototype");
+    },
+  });
+  expect(describeFailureChain(refusing)).toEqual({ kind: "non-error" });
+});

@@ -1,5 +1,20 @@
 # @fungi.computer/puffball
 
+## 0.18.3
+
+### Patch Changes
+
+- Changes since 0.18.2:
+
+  - fix(puffball): read each failure fact on its own so one hostile getter costs
+    only that fact
+  - fix(puffball): restore app-method-runtime exactly as it was before the pure
+    marks
+  - fix(puffball): drop the pure marks that save no bytes, and lower Prints'
+    budget
+  - fix(agar): mark contract construction pure so unused schemas drop from App
+    backends
+
 ## 0.18.2
 
 ### Patch Changes
