@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.18.4
+
+### Patch Changes
+
+- Changes since 0.18.3:
+
+  - perf(puffball): cache versioned public app code
+
 ## 0.18.3
 
 ### Patch Changes

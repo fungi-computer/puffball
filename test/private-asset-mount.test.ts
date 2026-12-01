@@ -19,22 +19,22 @@ it("mounts a relative candidate at an authorized private prefix without making i
       `sha256:${createHash("sha256").update(body).digest("hex")}`,
     );
   const body = new TextEncoder().encode(
-    '<script type="module" src="./app.js"></script>',
+    '<script type="module" src="./assets/app-BAaK81E7.js"></script>',
   );
   const code = new TextEncoder().encode(
     'document.body.textContent="private edit"',
   );
   const assets = [
     ["/index.html", body, "text/html"],
-    ["/app.js", code, "text/javascript"],
+    ["/assets/app-BAaK81E7.js", code, "text/javascript"],
   ] as const;
   const bytes = new TextEncoder().encode(
     JSON.stringify({
       format: "fungi-assets-v1",
       base: "./",
-      assets: assets.map(([path, value, contentType]) => ({
+      assets: assets.map(([path, value, contentType], number) => ({
         path,
-        artifactRef: `artifact:${path.slice(1)}`,
+        artifactRef: `artifact:private-${String(number)}`,
         digest: digest(value),
         version: "v1",
         byteLength: value.byteLength,
@@ -66,7 +66,7 @@ it("mounts a relative candidate at an authorized private prefix without making i
     head: () => Promise.resolve(null),
     get: (ref: string) => {
       const asset = assets.find(
-        ([path]) => ref === `artifact:${path.slice(1)}`,
+        (_asset, number) => ref === `artifact:private-${String(number)}`,
       );
       if (!asset) return Promise.resolve(null);
       return Promise.resolve({
@@ -99,14 +99,14 @@ it("mounts a relative candidate at an authorized private prefix without making i
     request: new Request(`https://apps.example${base}`),
   });
   expect(await response.text()).toBe(new TextDecoder().decode(body));
-  expect(
-    await (
-      await readSelectedAssetBuild({
-        ...reader,
-        request: new Request(`https://apps.example${base}app.js`),
-      })
-    ).text(),
-  ).toBe(new TextDecoder().decode(code));
+  const selectedChunk = await readSelectedAssetBuild({
+    ...reader,
+    request: new Request(`https://apps.example${base}assets/app-BAaK81E7.js`),
+  });
+  expect(await selectedChunk.text()).toBe(new TextDecoder().decode(code));
+  expect(selectedChunk.headers.get("Cache-Control")).toBe(
+    "public, max-age=0, must-revalidate",
+  );
   const redirect = await readSelectedAssetBuild({
     ...reader,
     request: new Request(`https://apps.example${base}index.html`),

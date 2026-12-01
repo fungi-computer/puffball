@@ -114,6 +114,7 @@ export async function readPublicAssetBuild(options: {
       options.expectedReleaseId,
     ),
     allowRelativeMount: true,
+    cachePublicChunks: true,
   });
 }
 
@@ -125,6 +126,7 @@ async function serveAssetBuild(
     request: Request;
     expectedBase?: string;
     allowRelativeMount?: boolean;
+    cachePublicChunks?: boolean;
   },
 ): Promise<Response> {
   const build = decodeAssetBuild(snapshot.bytes.copy(), options.policy);
@@ -175,6 +177,8 @@ async function serveAssetBuild(
     },
     { not_found_handling: "single-page-application" },
   );
+  if (options.cachePublicChunks && response)
+    setPublicAssetCacheControl(response, byPath.get(url.pathname)?.path);
   if (response && response.status >= 300 && response.status < 400) {
     const location = response.headers.get("Location");
     if (location) {
@@ -192,4 +196,41 @@ async function serveAssetBuild(
     }
   }
   return response ?? new Response("Not Found", { status: 404 });
+}
+
+/** Only the public reader supplies an exact verified manifest path here. */
+function setPublicAssetCacheControl(
+  response: Response,
+  assetPath: string | undefined,
+): void {
+  if (response.status !== 200 && response.status !== 304) return;
+  const contentType = response.headers.get("Content-Type")?.toLowerCase();
+  // An asset-looking SPA fallback has no exact manifest path and must never
+  // inherit the chunk policy from its request name.
+  const isChunk =
+    assetPath?.startsWith("/assets/") &&
+    [
+      "text/javascript",
+      "text/javascript; charset=utf-8",
+      "application/javascript",
+      "application/javascript; charset=utf-8",
+      "text/css",
+      "text/css; charset=utf-8",
+      "application/wasm",
+    ].includes(contentType ?? "");
+  if (isChunk) {
+    response.headers.set(
+      "Cache-Control",
+      "public, max-age=31536000, immutable",
+    );
+  } else if (
+    contentType?.startsWith("text/html") ||
+    contentType?.startsWith("application/xhtml+xml") ||
+    contentType?.startsWith("application/json") ||
+    contentType?.startsWith("application/manifest+json")
+  ) {
+    // Entry HTML, navigation fallbacks and independently fetched manifests
+    // must reach current eligibility even when their names look hashed.
+    response.headers.set("Cache-Control", "no-store");
+  }
 }

@@ -188,3 +188,224 @@ it("keeps native asset redirects, queries and deep navigation inside the one res
     ).status,
   ).toBe(404);
 });
+
+function publicChunkReader() {
+  const stableRoute = parseStableRoute("/grove");
+  const releaseId = parseReleaseId("rel_cacheproof");
+  const base = publicAssetBase(stableRoute, releaseId);
+  const files = [
+    [
+      "/index.html",
+      "text/html; charset=utf-8",
+      "<!doctype html><title>App</title>",
+    ],
+    [
+      "/assets/index-BAaK81E7.js",
+      "text/javascript; charset=utf-8",
+      "export const app = true;",
+    ],
+    [
+      "/assets/index-Zs1pQ7.css",
+      "text/css; charset=utf-8",
+      "body { color: red; }",
+    ],
+    ["/assets/module-Qv12Ab.wasm", "application/wasm", "module"],
+    ["/assets/bootstrap.abcdef12.json", "application/json", "{}"],
+    [
+      "/assets/document.abcdef12.html",
+      "text/html",
+      "<!doctype html><title>Entry</title>",
+    ],
+    [
+      "/assets/bootstrap.abcdef12.webmanifest",
+      "application/manifest+json",
+      "{}",
+    ],
+    [
+      "/assets/document.abcdef12.js",
+      "text/html",
+      "<!doctype html><title>HTML</title>",
+    ],
+    [
+      "/assets/document.abcdef12.xhtml",
+      "application/xhtml+xml",
+      '<html xmlns="http://www.w3.org/1999/xhtml" />',
+    ],
+    ["/shell.js", "text/javascript", "export const shell = true;"],
+  ] as const;
+  const assets = files.map(([path, contentType, source], number) => {
+    const body = new TextEncoder().encode(source);
+    const hash = createHash("sha256").update(body).digest();
+    return {
+      path,
+      contentType,
+      body,
+      hash,
+      artifactRef: `artifact:cache-${String(number)}`,
+      version: "v1",
+      digest: parseSha256Digest(`sha256:${hash.toString("hex")}`),
+      byteLength: body.byteLength,
+    };
+  });
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      format: "fungi-assets-v1",
+      base: "./",
+      assets: assets.map((asset) => ({
+        path: asset.path,
+        contentType: asset.contentType,
+        artifactRef: asset.artifactRef,
+        version: asset.version,
+        digest: asset.digest,
+        byteLength: asset.byteLength,
+      })),
+    }),
+  );
+  let eligible = true;
+  let available = true;
+  let resolutions = 0;
+  const reader = {
+    stableRoute,
+    expectedReleaseId: releaseId,
+    policy: {
+      maxManifestBytes: 8192,
+      maxObjects: 10,
+      maxObjectBytes: 4096,
+      maxTotalBytes: 16384,
+    },
+    catalog: {
+      resolvePublicAssetBuildVersion: () => {
+        resolutions += 1;
+        if (!eligible) return Promise.reject(new Error("Release refused"));
+        return Promise.resolve({
+          releaseId,
+          mediaType: assetBuildMediaType,
+          byteLength: bytes.byteLength,
+          digest: parseSha256Digest(
+            `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+          ),
+          bytes: { byteLength: bytes.byteLength, copy: () => bytes.slice() },
+        });
+      },
+    },
+    bucket: {
+      head: () => Promise.resolve(null),
+      get: (ref: string) => {
+        const asset = assets.find((item) => item.artifactRef === ref);
+        return Promise.resolve(
+          !available || !asset
+            ? null
+            : {
+                version: asset.version,
+                size: asset.byteLength,
+                checksums: { sha256: Uint8Array.from(asset.hash).buffer },
+                body: new Blob([asset.body]).stream(),
+              },
+        );
+      },
+    },
+  };
+  return {
+    base,
+    request: (path: string, init?: RequestInit) =>
+      readPublicAssetBuild({
+        ...reader,
+        request: new Request(`https://apps.example${base}${path}`, init),
+      }),
+    revoke: () => {
+      eligible = false;
+    },
+    removeObject: () => {
+      available = false;
+    },
+    resolutions: () => resolutions,
+  };
+}
+
+it.each(["index-BAaK81E7.js", "index-Zs1pQ7.css", "module-Qv12Ab.wasm"])(
+  "caches verified public chunk %s by Release identity for GET, HEAD and admitted 304",
+  async (file) => {
+    const reader = publicChunkReader();
+    const get = await reader.request(`assets/${file}`);
+    const cache = "public, max-age=31536000, immutable";
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Cache-Control")).toBe(cache);
+    expect(await get.text()).not.toBe("");
+    const head = await reader.request(`assets/${file}`, { method: "HEAD" });
+    expect(head.headers.get("Cache-Control")).toBe(cache);
+    expect(await head.text()).toBe("");
+    const etag = get.headers.get("ETag");
+    expect(etag).not.toBeNull();
+    const cached = await reader.request(`assets/${file}`, {
+      headers: { "If-None-Match": etag ?? "" },
+    });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get("Cache-Control")).toBe(cache);
+    expect(reader.resolutions()).toBe(3);
+    reader.revoke();
+    await expect(
+      reader.request(`assets/${file}`, {
+        headers: { "If-None-Match": etag ?? "" },
+      }),
+    ).rejects.toThrow("Release refused");
+    expect(reader.resolutions()).toBe(4);
+  },
+);
+
+it.each([
+  "",
+  "editor/file",
+  "assets/missing.abcdef12.js",
+  "assets/document.abcdef12",
+  "assets/bootstrap.abcdef12.json",
+  "assets/bootstrap.abcdef12.webmanifest",
+  "assets/document.abcdef12.js",
+  "assets/document.abcdef12.xhtml",
+])(
+  "keeps entry/bootstrap and asset-looking HTML fallback %s no-store, including 304",
+  async (path) => {
+    const reader = publicChunkReader();
+    const get = await reader.request(path, {
+      headers: { Accept: "text/html" },
+    });
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Cache-Control")).toBe("no-store");
+    const cached = await reader.request(path, {
+      headers: {
+        Accept: "text/html",
+        "If-None-Match": get.headers.get("ETag") ?? "",
+      },
+    });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get("Cache-Control")).toBe("no-store");
+    expect(reader.resolutions()).toBe(2);
+  },
+);
+
+it("does not extend the chunk policy to redirects, errors, other paths or unavailable objects", async () => {
+  const reader = publicChunkReader();
+  for (const [path, status] of [
+    ["index.html", 307],
+    ["assets/missing.js", 404],
+  ] as const) {
+    const response = await reader.request(path);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Cache-Control")).toBeNull();
+  }
+  const rootCode = await reader.request("shell.js");
+  expect(rootCode.headers.get("Cache-Control")).toBe(
+    "public, max-age=0, must-revalidate",
+  );
+  const outside = await reader.request("../../../../assets/index-BAaK81E7.js");
+  expect(outside.status).toBe(404);
+  expect(outside.headers.get("Cache-Control")).toBeNull();
+  const wrongMethod = await reader.request("assets/index-BAaK81E7.js", {
+    method: "POST",
+  });
+  expect(wrongMethod.status).toBe(404);
+  expect(wrongMethod.headers.get("Cache-Control")).toBeNull();
+  reader.removeObject();
+  await expect(reader.request("assets/index-BAaK81E7.js")).rejects.toThrow(
+    "Asset build unavailable",
+  );
+});
