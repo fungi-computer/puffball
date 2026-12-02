@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.19.0
+
+### Minor Changes
+
+- Changes since 0.18.4:
+
+  - feat(bonsai): expose owner build observations
+
 ## 0.18.4
 
 ### Patch Changes

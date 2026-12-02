@@ -83,6 +83,12 @@ export const appBackendBindingKinds = {
         requires: ["git.repository", "computer.execute"],
         effect: "read",
       },
+      /** Read the owner's build observation and bounded retained log. */
+      buildObservation: {
+        cap: "app.build",
+        requires: ["git.repository", "computer.execute"],
+        effect: "read",
+      },
       /** Install a Release at an installation id, or switch a live one onto
        * it; the host re-checks the caller is the owner. It completes the
        * build-and-install loop, under the capabilities a build needs. */
