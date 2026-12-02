@@ -2595,7 +2595,7 @@ Names a public catalog command whose hostile input was rejected.
 
 ```ts
 const appRoles: readonly [
-  "dashboard",
+  "shell",
   "inbox",
   "files",
   "media",
@@ -2605,10 +2605,9 @@ const appRoles: readonly [
 ```
 
 Roles a user may assign to an App: the shell routes "open my inbox", file
-navigation, media and Session conversations to the App the Team chose.
-`dashboard` marks an App that can open as a Team's dashboard; the Team's shell
-selection, not a role choice, picks among them. Extend this list here; the Hub
-role projection then requires the new role. A role's intent and payload wire
+navigation, media and Session conversations to the App the Team chose. `shell`
+selects the approved full-access shell for the Team. Extend this list here; the
+Hub role projection then requires the new role. A role's intent and payload wire
 format lives in `@fungi.computer/agar/roles`.
 
 ---
@@ -2641,7 +2640,7 @@ const appCapabilityIds: readonly [
   "apps.call",
   "app.storage",
   "app.events.emit",
-  "team.workbenchHost",
+  "team.shell",
   "marketplace.browse",
   "marketplace.purchase",
   "workflow.run",

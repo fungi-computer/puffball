@@ -99,7 +99,7 @@ export const appBackendBindingKinds = {
       },
       catalog: {
         cap: "app.catalog.read",
-        requires: ["team.workbenchHost"],
+        requires: ["team.shell"],
         effect: "read",
       },
       /** Fork a platform App's published source into its own Team-owned App,

@@ -496,7 +496,7 @@ it("declares a read-only App catalog with the existing workbench capability", ()
   ]);
   expect(appBackendBindingOperation("APPS", "catalog")).toEqual({
     cap: "app.catalog.read",
-    requires: ["team.workbenchHost"],
+    requires: ["team.shell"],
     effect: "read",
   });
   for (const name of ["install", "open", "write", "delete"])
@@ -560,4 +560,20 @@ it("scopes registered operations to method requirements, effect and the captured
   expect(
     scopeOperationToMethod(read, { ...method, requires: [] }, "write"),
   ).toBe(false);
+});
+
+it("requires the shell role and capability together and rejects retired ids", () => {
+  const decode = Schema.decodeUnknownSync(appDeclarationSchema);
+  const declaration = {
+    capabilities: ["team.shell"],
+    roles: ["shell"],
+    handlers: [],
+  };
+  expect(decode(declaration)).toEqual(declaration);
+  expect(() => decode({ ...declaration, roles: [] })).toThrow();
+  expect(() => decode({ ...declaration, capabilities: [] })).toThrow();
+  expect(() => decode({ ...declaration, roles: ["dashboard"] })).toThrow();
+  expect(() =>
+    decode({ ...declaration, capabilities: ["team." + "workbenchHost"] }),
+  ).toThrow();
 });

@@ -2,13 +2,12 @@ import type { AppDeclaredGill } from "@fungi.computer/gills";
 /**
  * Roles a user may assign to an App: the shell routes "open my inbox", file
  * navigation, media and Session conversations to the App the Team chose.
- * `dashboard` marks an App that can open as a Team's dashboard; the Team's
- * shell selection, not a role choice, picks among them.
+ * `shell` selects the approved full-access shell for the Team.
  * Extend this list here; the Hub role projection then requires the new role.
  * A role's intent and payload wire format lives in `@fungi.computer/agar/roles`.
  */
 export const appRoles = [
-  "dashboard",
+  "shell",
   "inbox",
   "files",
   "media",
@@ -62,7 +61,7 @@ export function resolveAppRoles(
   };
   // A new role in the vocabulary fails here until the directory projects it.
   return {
-    dashboard: resolve("dashboard"),
+    shell: resolve("shell"),
     inbox: resolve("inbox"),
     files: resolve("files"),
     media: resolve("media"),
@@ -100,7 +99,7 @@ export const appCapabilityIds = [
   "apps.call",
   "app.storage",
   "app.events.emit",
-  "team.workbenchHost",
+  "team.shell",
   "marketplace.browse",
   "marketplace.purchase",
   "workflow.run",

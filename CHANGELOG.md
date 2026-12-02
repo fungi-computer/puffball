@@ -1,5 +1,14 @@
 # @fungi.computer/puffball
 
+## 0.20.0
+
+### Minor Changes
+
+- Changes since 0.19.0:
+
+  - fix(apps): guard absent shell authority before mounting
+  - feat(apps): require an approved shell role for full access
+
 ## 0.19.0
 
 ### Minor Changes

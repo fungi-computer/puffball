@@ -268,6 +268,17 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
     Schema.check(
       Schema.makeFilter(
         (declaration) =>
+          declaration.roles.includes("shell") ===
+          declaration.capabilities.includes("team.shell"),
+        {
+          message:
+            "The shell role and team.shell capability must be declared together",
+        },
+      ),
+    ),
+    Schema.check(
+      Schema.makeFilter(
+        (declaration) =>
           declaration.calls === undefined ||
           declaration.capabilities.includes("apps.call"),
         { message: "App calls require apps.call" },
