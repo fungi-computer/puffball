@@ -25,6 +25,15 @@ const appMethodCallContextSchema: declareConstructor<
           tenant: string;
         };
     computerId: string | null;
+    repositoryScope?:
+      | {
+          kind: "all";
+        }
+      | {
+          kind: "selected";
+          ids: string[];
+        };
+    repositoryInstallationId?: string;
     actor:
       | {
           kind: "member";
@@ -76,6 +85,15 @@ const appMethodCallContextSchema: declareConstructor<
           tenant: string;
         };
     computerId: string | null;
+    repositoryScope?:
+      | {
+          kind: "all";
+        }
+      | {
+          kind: "selected";
+          ids: string[];
+        };
+    repositoryInstallationId?: string;
     actor:
       | {
           kind: "member";
@@ -128,6 +146,15 @@ const appMethodCallContextSchema: declareConstructor<
           tenant: string;
         };
     computerId: string | null;
+    repositoryScope?:
+      | {
+          kind: "all";
+        }
+      | {
+          kind: "selected";
+          ids: string[];
+        };
+    repositoryInstallationId?: string;
     actor:
       | {
           kind: "member";

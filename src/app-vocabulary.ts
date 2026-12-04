@@ -76,6 +76,7 @@ export function resolveAppRoles(
  */
 export const appCapabilityIds = [
   "approvals",
+  "team.issue-index.read",
   "agent.list",
   "agent.manage",
   "agent.rename",
@@ -238,6 +239,8 @@ export type AppDeclaration = Readonly<{
   api?: AppApi;
   displayName?: string | undefined;
   capabilities: readonly AppCapabilityId[];
+  /** This Release enforces host-attested repository and key-owned Change scope. */
+  repositoryScopedKeys?: true;
   /** Member-only calls to named Apps; a declaration never lends target grants. */
   calls?:
     | readonly Readonly<{ appId: string; methods: readonly string[] }>[]
@@ -277,6 +280,7 @@ export const emptyAppDeclaration: AppDeclaration = Object.freeze({
 /** An empty declaration is omitted from the manifest to keep digests stable. */
 export const isEmptyAppDeclaration = (declaration: AppDeclaration): boolean =>
   declaration.api === undefined &&
+  declaration.repositoryScopedKeys === undefined &&
   declaration.displayName === undefined &&
   declaration.capabilities.length === 0 &&
   (declaration.calls?.length ?? 0) === 0 &&

@@ -193,6 +193,7 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
 ) =>
   Schema.Struct({
     api: Schema.optionalKey(appApiSchema),
+    repositoryScopedKeys: Schema.optionalKey(Schema.Literal(true)),
     displayName: Schema.optional(
       Schema.String.pipe(
         Schema.check(Schema.isMinLength(1)),

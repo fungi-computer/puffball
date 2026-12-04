@@ -1,5 +1,17 @@
 # @fungi.computer/puffball
 
+## 0.21.0
+
+### Minor Changes
+
+- Changes since 0.20.0:
+
+  - fix(tracker): require consent for provisioned issue-index reads
+  - feat(tracker): expose member-admitted issue index reads
+  - fix(composer): refuse scoped keys on unsupported bonsai releases
+  - feat(tracker): record provider-confirmed human pushes
+  - feat(oyster): restrict keys to their repositories and changes
+
 ## 0.20.0
 
 ### Minor Changes

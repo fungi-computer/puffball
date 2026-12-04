@@ -223,6 +223,21 @@ describe("digest-covered App API declaration", () => {
     }
   });
 
+  test("covers repository-scoped key support in the immutable Release", () => {
+    const supported = { ...declaration, repositoryScopedKeys: true } as const;
+    const encode = Schema.encodeUnknownSync(appBuildJsonSchema);
+    const encoded = encode(createAppBuild(null, backend, supported));
+    expect(
+      Schema.decodeUnknownSync(appBuildJsonSchema)(encoded).declaration
+        ?.repositoryScopedKeys,
+    ).toBe(true);
+    expect(encoded).not.toBe(
+      encode(createAppBuild(null, backend, declaration)),
+    );
+    for (const repositoryScopedKeys of [false, "true", 1])
+      expect(() => decode({ ...declaration, repositoryScopedKeys })).toThrow();
+  });
+
   test("preserves the Pending opt-in through the immutable Release and covers it in the digest", () => {
     const optedIn = {
       ...declaration,

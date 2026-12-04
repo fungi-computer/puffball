@@ -20,6 +20,7 @@ export const appApiReservedMethodNames = Object.freeze({
     "onGitPush",
     "syncRefused",
     "authorizeGitPush",
+    "authorizeGitRepository",
     "onRegion",
     "fetch",
     "alarm",
@@ -80,6 +81,15 @@ const backgroundOrigin = z.lazy(() =>
 export const appMethodCallerSchema = z.object({
   scope: appCallerScopeSchema,
   computerId: z.nullable(identity),
+  /** Host-attested repository ceiling; absent preserves unscoped key access. */
+  repositoryScope: z.optional(
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("all") }),
+      z.strictObject({ kind: z.literal("selected"), ids: z.array(identity) }),
+    ]),
+  ),
+  /** Installation selected by the host for repository-scoped attribution. */
+  repositoryInstallationId: z.optional(identity),
   actor: hostActorSchema,
   /** Host-attested enqueue eligibility for this ordinary write; absent otherwise. */
   backgroundLane: z.optional(
@@ -133,6 +143,12 @@ export const parseAppMethodCallContext = (
   );
 
 function validateCaller(context: AppMethodCallContext): AppMethodCallContext {
+  if (
+    (context.repositoryScope !== undefined ||
+      context.repositoryInstallationId !== undefined) &&
+    context.actor.kind !== "team-key"
+  )
+    throw new Error("Only a Team key carries a repository scope");
   if (
     context.soleMember !== undefined &&
     (context.actor.kind !== "member" || context.workflow !== undefined)

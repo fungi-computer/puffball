@@ -90,6 +90,7 @@ const appApiReservedMethodNames: Readonly<{
     "onGitPush",
     "syncRefused",
     "authorizeGitPush",
+    "authorizeGitRepository",
     "onRegion",
     "fetch",
     "alarm",
@@ -242,6 +243,27 @@ const appMethodCallerSchema: ZodMiniObject<
       "kind"
     >;
     computerId: ZodMiniNullable<ZodMiniString<string>>;
+    repositoryScope: ZodMiniOptional<
+      ZodMiniDiscriminatedUnion<
+        [
+          ZodMiniObject<
+            {
+              kind: ZodMiniLiteral<"all">;
+            },
+            $strict
+          >,
+          ZodMiniObject<
+            {
+              kind: ZodMiniLiteral<"selected">;
+              ids: ZodMiniArray<ZodMiniString<string>>;
+            },
+            $strict
+          >,
+        ],
+        "kind"
+      >
+    >;
+    repositoryInstallationId: ZodMiniOptional<ZodMiniString<string>>;
     actor: ZodMiniDiscriminatedUnion<
       [
         ZodMiniObject<
@@ -369,6 +391,13 @@ const appRegionEventSchema: ZodMiniDiscriminatedUnion<[ZodMiniObject<{
         tenant: ZodMiniString<...>;
      }, $strict>], "kind">;
      computerId: ZodMiniNullable<ZodMiniString<string>>;
+     repositoryScope: ZodMiniOptional<ZodMiniDiscriminatedUnion<[ZodMiniObject<{
+        kind: ...;
+      }, $strict>, ZodMiniObject<{
+        kind: ...;
+        ids: ...;
+     }, $strict>], "kind">>;
+     repositoryInstallationId: ZodMiniOptional<ZodMiniString<string>>;
      actor: ZodMiniDiscriminatedUnion<[ZodMiniObject<{
         kind: ZodMiniLiteral<...>;
         memberId: ZodMiniString<...>;
@@ -456,23 +485,25 @@ Decode trusted host attribution through the sole runtime-neutral grammar.
 
 #### Returns
 
-| Name                      | Type                                                                                                                                                  | Default value          | Description                                                                                                                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scope`                   | \| \{ `kind`: `"team"`; `teamId`: `string`; \} \| \{ `kind`: `"standalone"`; `tenant`: `string`; \}                                                   | `appCallerScopeSchema` | -                                                                                                                                                                                                                         |
-| `computerId`              | `string` \| `null`                                                                                                                                    | -                      | -                                                                                                                                                                                                                         |
-| `actor`                   | \| \{ `kind`: `"member"`; `memberId`: `string`; \} \| \{ `kind`: `"agent"`; `agentId`: `string`; \} \| \{ `kind`: `"team-key"`; `keyId`: `string`; \} | `hostActorSchema`      | -                                                                                                                                                                                                                         |
-| `backgroundLane?`         | `string`                                                                                                                                              | -                      | Host-attested enqueue eligibility for this ordinary write; absent otherwise.                                                                                                                                              |
-| `backgroundOrigin?`       | `object`                                                                                                                                              | -                      | Host-sealed foreground method for durable jobs; paired with backgroundLane.                                                                                                                                               |
-| `backgroundOrigin.method` | `string`                                                                                                                                              | -                      | -                                                                                                                                                                                                                         |
-| `backgroundOrigin.seal`   | `string`                                                                                                                                              | -                      | -                                                                                                                                                                                                                         |
-| `role?`                   | `"member"` \| `"owner"` \| `"admin"`                                                                                                                  | -                      | Team role attested by the host, never selected by App method input.                                                                                                                                                       |
-| `soleMember?`             | `true`                                                                                                                                                | -                      | The host attests that this member is currently the Team's only member. Present only on a member's own call; never on an Agent, Team key or Workflow node, and never selected by App method input.                         |
-| `workflow?`               | `object`                                                                                                                                              | -                      | Present only on a Workflow node invocation admitted by its host.                                                                                                                                                          |
-| `workflow.workflowId`     | `string`                                                                                                                                              | `identity`             | Published Workflow selected by the run owner.                                                                                                                                                                             |
-| `workflow.runId`          | `string`                                                                                                                                              | `identity`             | Run identity held by the run owner.                                                                                                                                                                                       |
-| `workflow.nodeId`         | `string`                                                                                                                                              | `identity`             | Node selected by the stored published Workflow.                                                                                                                                                                           |
-| `workflow.armedBy`        | \| \{ `kind`: `"member"`; `memberId`: `string`; \} \| \{ `kind`: `"agent"`; `agentId`: `string`; \} \| \{ `kind`: `"team-key"`; `keyId`: `string`; \} | `hostActorSchema`      | Actor that armed the run, re-admitted by the host at dispatch.                                                                                                                                                            |
-| `idempotencyKey?`         | `string`                                                                                                                                              | -                      | The host's stable key for this logical call (for example one Workflow node), the same on every retry. A method with side effects uses it to do its work at most once. Absent when the caller supplies its own request id. |
+| Name                        | Type                                                                                                                                                  | Default value          | Description                                                                                                                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`                     | \| \{ `kind`: `"team"`; `teamId`: `string`; \} \| \{ `kind`: `"standalone"`; `tenant`: `string`; \}                                                   | `appCallerScopeSchema` | -                                                                                                                                                                                                                         |
+| `computerId`                | `string` \| `null`                                                                                                                                    | -                      | -                                                                                                                                                                                                                         |
+| `repositoryScope?`          | \| \{ `kind`: `"all"`; \} \| \{ `kind`: `"selected"`; `ids`: `string`[]; \}                                                                           | -                      | Host-attested repository ceiling; absent preserves unscoped key access.                                                                                                                                                   |
+| `repositoryInstallationId?` | `string`                                                                                                                                              | -                      | Installation selected by the host for repository-scoped attribution.                                                                                                                                                      |
+| `actor`                     | \| \{ `kind`: `"member"`; `memberId`: `string`; \} \| \{ `kind`: `"agent"`; `agentId`: `string`; \} \| \{ `kind`: `"team-key"`; `keyId`: `string`; \} | `hostActorSchema`      | -                                                                                                                                                                                                                         |
+| `backgroundLane?`           | `string`                                                                                                                                              | -                      | Host-attested enqueue eligibility for this ordinary write; absent otherwise.                                                                                                                                              |
+| `backgroundOrigin?`         | `object`                                                                                                                                              | -                      | Host-sealed foreground method for durable jobs; paired with backgroundLane.                                                                                                                                               |
+| `backgroundOrigin.method`   | `string`                                                                                                                                              | -                      | -                                                                                                                                                                                                                         |
+| `backgroundOrigin.seal`     | `string`                                                                                                                                              | -                      | -                                                                                                                                                                                                                         |
+| `role?`                     | `"member"` \| `"owner"` \| `"admin"`                                                                                                                  | -                      | Team role attested by the host, never selected by App method input.                                                                                                                                                       |
+| `soleMember?`               | `true`                                                                                                                                                | -                      | The host attests that this member is currently the Team's only member. Present only on a member's own call; never on an Agent, Team key or Workflow node, and never selected by App method input.                         |
+| `workflow?`                 | `object`                                                                                                                                              | -                      | Present only on a Workflow node invocation admitted by its host.                                                                                                                                                          |
+| `workflow.workflowId`       | `string`                                                                                                                                              | `identity`             | Published Workflow selected by the run owner.                                                                                                                                                                             |
+| `workflow.runId`            | `string`                                                                                                                                              | `identity`             | Run identity held by the run owner.                                                                                                                                                                                       |
+| `workflow.nodeId`           | `string`                                                                                                                                              | `identity`             | Node selected by the stored published Workflow.                                                                                                                                                                           |
+| `workflow.armedBy`          | \| \{ `kind`: `"member"`; `memberId`: `string`; \} \| \{ `kind`: `"agent"`; `agentId`: `string`; \} \| \{ `kind`: `"team-key"`; `keyId`: `string`; \} | `hostActorSchema`      | Actor that armed the run, re-admitted by the host at dispatch.                                                                                                                                                            |
+| `idempotencyKey?`           | `string`                                                                                                                                              | -                      | The host's stable key for this logical call (for example one Workflow node), the same on every retry. A method with side effects uses it to do its work at most once. Absent when the caller supplies its own request id. |
 
 ---
 

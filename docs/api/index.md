@@ -903,6 +903,7 @@ type AppDeclaration = Readonly<{
   api?: AppApi;
   displayName?: string;
   capabilities: readonly AppCapabilityId[];
+  repositoryScopedKeys?: true;
   calls?: readonly Readonly<{
     appId: string;
     methods: readonly string[];
@@ -2617,6 +2618,7 @@ format lives in `@fungi.computer/agar/roles`.
 ```ts
 const appCapabilityIds: readonly [
   "approvals",
+  "team.issue-index.read",
   "agent.list",
   "agent.manage",
   "agent.rename",
