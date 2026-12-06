@@ -269,6 +269,11 @@ export const appBackendBindingKinds = {
         requires: ["computer.writeFile"],
         effect: "write",
       },
+      remove: {
+        cap: "app.computer.write",
+        requires: ["computer.writeFile"],
+        effect: "write",
+      },
       preview: {
         cap: "app.computer.exec",
         requires: ["computer.execute"],

@@ -2633,6 +2633,7 @@ const appCapabilityIds: readonly [
   "computer.readFile",
   "computer.writeFile",
   "computer.execute",
+  "computer.create",
   "llm.generation",
   "media.generation",
   "media.share",

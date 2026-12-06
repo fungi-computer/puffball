@@ -1,5 +1,14 @@
 # @fungi.computer/puffball
 
+## 0.22.0
+
+### Minor Changes
+
+- Changes since 0.21.1:
+
+  - feat(puffball): let an App backend remove a file through COMPUTER
+  - fix(shed): gate New Computer as its own App permission
+
 ## 0.21.1
 
 ### Patch Changes

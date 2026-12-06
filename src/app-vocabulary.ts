@@ -91,6 +91,7 @@ export const appCapabilityIds = [
   "computer.readFile",
   "computer.writeFile",
   "computer.execute",
+  "computer.create",
   "llm.generation",
   "media.generation",
   "media.share",
