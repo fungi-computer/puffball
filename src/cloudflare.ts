@@ -2317,6 +2317,9 @@ async function readPublicWebsiteAuthority(
   );
 }
 
+// CROSS JOIN keeps the bounded matching surfaces outside the transition lookup,
+// so SQLite seeks app_release_transitions_selected_surface_idx; an ordinary
+// join lets it scan promotion history across the whole catalog.
 function publicWebsiteAuthorityStatement(
   database: AppReleaseD1Database,
   stableRoute: import("./internal/app-release-contract.js").StableRoute,
@@ -2335,9 +2338,9 @@ function publicWebsiteAuthorityStatement(
        ), selected_transitions AS (
          SELECT transition.public_surface_id, transition.release_id,
                 transition.sequence
-         FROM app_release_transitions AS transition
-         INNER JOIN matching_surfaces AS surface
-           ON surface.public_surface_id = transition.public_surface_id
+         FROM matching_surfaces AS surface
+         CROSS JOIN app_release_transitions AS transition
+           ON transition.public_surface_id = surface.public_surface_id
          WHERE transition.operation_kind IN ('promotion', 'rollback')
            AND transition.sequence = (
              SELECT MAX(latest.sequence)

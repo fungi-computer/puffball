@@ -1,5 +1,20 @@
 # @fungi.computer/puffball
 
+## 0.22.2
+
+### Patch Changes
+
+- Changes since 0.22.1:
+
+  - fix(repository): count Effect.try catches that return a bare call
+  - fix(repository): count Effect.try catches and bare mapper calls, keep
+    secrets out of causes
+  - fix(hub): log a rejected input's failing paths and issue codes
+  - perf(puffball): scope authority transition lookups to matching surfaces
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.2.0
+
 ## 0.22.1
 
 ### Patch Changes

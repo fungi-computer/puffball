@@ -133,7 +133,49 @@ export type FailureFacts = {
   emptyMessage?: true;
   /** Where it was thrown: the first stack frame, never the message. */
   thrownAt?: string;
+  /** A rejected input's failing field paths and issue codes, never its values. */
+  issues?: readonly Readonly<{ path: string; code: string }>[];
 };
+
+const maxIssues = 10;
+const maxIssuePathSegments = 6;
+/** Without the schema's own names, only short plain field names may be written. */
+const fieldNameSchema = z.string().regex(/^[a-z][A-Za-z]{0,23}$/u);
+const indexSchema = z.number().int().nonnegative();
+
+/**
+ * Each failing path and its Zod issue code, never the rejected value or the
+ * issue message. A segment is written only when it is an index, one of the
+ * schema's own `schemaKeys`, or (with no `schemaKeys`) a short plain field name;
+ * anything else is "*". Digits, underscores, long or non-name keys (token- or
+ * email-shaped) never leak; a short plain-word key (a username) still passes.
+ * More than ten issues end in a "+N more" entry.
+ */
+export function describeZodIssues(
+  error: z.ZodError,
+  schemaKeys?: ReadonlySet<string>,
+): readonly Readonly<{ path: string; code: string }>[] {
+  const named = (segment: PropertyKey) =>
+    schemaKeys === undefined
+      ? fieldNameSchema.safeParse(segment).success
+      : schemaKeys.has(String(segment));
+  const issues = error.issues.slice(0, maxIssues).map((issue) => ({
+    path:
+      issue.path
+        .slice(0, maxIssuePathSegments)
+        .map((segment) =>
+          indexSchema.safeParse(segment).success || named(segment)
+            ? String(segment)
+            : "*",
+        )
+        .join(".") || "(root)",
+    code: issue.code,
+  }));
+  const more = error.issues.length - issues.length;
+  return more > 0
+    ? [...issues, { path: `+${String(more)} more`, code: "truncated" }]
+    : issues;
+}
 
 /**
  * The facts of one error that are safe to write down: a closed category, the
@@ -147,6 +189,11 @@ export function describeFailureFacts(
 ): FailureFacts {
   const facts: FailureFacts = {};
   // Each fact is its own read: a getter that throws costs that fact only.
+  const issues = read(() =>
+    cause instanceof z.ZodError ? describeZodIssues(cause) : undefined,
+  );
+  if (issues.kind === "read" && issues.value !== undefined)
+    facts.issues = issues.value;
   const storage = read(() => storageCategorySchema.safeParse(cause));
   if (storage.kind === "read" && storage.value.success)
     facts.storageCategory = storage.value.data;

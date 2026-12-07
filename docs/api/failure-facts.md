@@ -53,6 +53,17 @@ optional thrownAt?: string;
 
 Where it was thrown: the first stack frame, never the message.
 
+##### issues?
+
+```ts
+optional issues?: readonly Readonly<{
+  path: string;
+  code: string;
+}>[];
+```
+
+A rejected input's failing field paths and issue codes, never its values.
+
 ---
 
 ### FailureChain
@@ -72,6 +83,38 @@ One error and its causes as an event may carry them: class, facts, nested cause.
 | `cause?` | [`FailureChain`](#failurechain) | The error this one wraps, to three levels.                      |
 
 ## Functions
+
+### describeZodIssues()
+
+```ts
+function describeZodIssues(
+  error,
+  schemaKeys?,
+): readonly Readonly<{
+  path: string;
+  code: string;
+}>[];
+```
+
+Each failing path and its Zod issue code, never the rejected value or the issue
+message. A segment is written only when it is an index, one of the schema's own
+`schemaKeys`, or (with no `schemaKeys`) a short plain field name; anything else
+is "*". Digits, underscores, long or non-name keys (token- or email-shaped)
+never leak; a short plain-word key (a username) still passes. More than ten
+issues end in a "+N more" entry.
+
+#### Parameters
+
+| Parameter     | Type                      |
+| ------------- | ------------------------- |
+| `error`       | `ZodError`                |
+| `schemaKeys?` | `ReadonlySet`\<`string`\> |
+
+#### Returns
+
+readonly `Readonly`\<\{ `path`: `string`; `code`: `string`; \}\>[]
+
+---
 
 ### describeFailureFacts()
 

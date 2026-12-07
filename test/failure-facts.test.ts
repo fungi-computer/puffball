@@ -3,6 +3,7 @@ import * as z from "zod";
 import {
   describeFailureChain,
   describeFailureFacts,
+  describeZodIssues,
 } from "../src/failure-facts.js";
 import { reportFailure } from "../src/internal/failure.js";
 
@@ -191,4 +192,81 @@ it("treats a value that refuses the class test as not an error, never a rejectio
     },
   });
   expect(describeFailureChain(refusing)).toEqual({ kind: "non-error" });
+});
+
+it("names a rejected input's failing paths and issue codes, never its values or record keys", () => {
+  const schema = z.object({
+    amount: z.number(),
+    items: z.array(z.object({ id: z.string() })),
+    labels: z.record(z.string(), z.number()),
+  });
+  const parsed = schema.safeParse({
+    amount: "secret-value-123",
+    items: [{ id: 7 }],
+    labels: { "alice@example.com": "x" },
+  });
+  if (parsed.success) throw new Error("fixture must fail");
+  const facts = describeFailureFacts(parsed.error, false);
+  expect(facts.issues).toEqual([
+    { path: "amount", code: "invalid_type" },
+    { path: "items.0.id", code: "invalid_type" },
+    { path: "labels.*", code: "invalid_type" },
+  ]);
+  expect(JSON.stringify(facts)).not.toContain("secret-value-123");
+  expect(JSON.stringify(facts)).not.toContain("alice@example.com");
+});
+
+it("keeps a rejected input's paths through a wrapped cause", () => {
+  const parsed = z.object({ ref: z.string() }).safeParse({});
+  if (parsed.success) throw new Error("fixture must fail");
+  const chain = describeFailureChain(
+    new Error("step failed", { cause: parsed.error }),
+  );
+  expect(chain.cause?.issues).toEqual([{ path: "ref", code: "invalid_type" }]);
+});
+
+it("masks token-shaped and user-chosen record keys in an issue path", () => {
+  const token = ["ghp_", "0123456789abcdefABCDEF0123456789abcd"].join("");
+  const parsed = z
+    .object({ keys: z.record(z.string(), z.number()) })
+    .safeParse({ keys: { [token]: "x", levi_roberts: "x", a1: "x" } });
+  if (parsed.success) throw new Error("fixture must fail");
+  const facts = describeFailureFacts(parsed.error, false);
+  expect(facts.issues).toEqual([
+    { path: "keys.*", code: "invalid_type" },
+    { path: "keys.*", code: "invalid_type" },
+    { path: "keys.*", code: "invalid_type" },
+  ]);
+  expect(JSON.stringify(facts)).not.toContain(token);
+  expect(JSON.stringify(facts)).not.toContain("levi_roberts");
+});
+
+it("allows only the schema's own names when the caller names them", () => {
+  const parsed = z.object({ amount: z.number() }).safeParse({ amount: "x" });
+  if (parsed.success) throw new Error("fixture must fail");
+  expect(
+    describeZodIssues(parsed.error, new Set(["other"])).map(({ path }) => path),
+  ).toEqual(["*"]);
+  expect(
+    describeZodIssues(parsed.error, new Set(["amount"])).map(
+      ({ path }) => path,
+    ),
+  ).toEqual(["amount"]);
+});
+
+it("ends a truncated issue list with a +N more marker", () => {
+  const parsed = z
+    .object(
+      Object.fromEntries(
+        Array.from({ length: 13 }, (_, index) => [
+          `field${String.fromCharCode(97 + index)}`,
+          z.string(),
+        ]),
+      ),
+    )
+    .safeParse({});
+  if (parsed.success) throw new Error("fixture must fail");
+  const issues = describeZodIssues(parsed.error);
+  expect(issues).toHaveLength(11);
+  expect(issues.at(-1)).toEqual({ path: "+3 more", code: "truncated" });
 });
