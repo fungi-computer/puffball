@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.22.3
+
+### Patch Changes
+
+- Changes since 0.22.2:
+
+  - fix(inkcap): ask for command access in place when git changes are refused
+
 ## 0.22.2
 
 ### Patch Changes

@@ -249,9 +249,11 @@ export const appBackendBindingKinds = {
         requires: ["computer.execute"],
         effect: "read",
       },
+      // The Computer reads changes by running one fixed git command, so the
+      // route needs file and command access, under the Computer's command list.
       gitChanges: {
         cap: "app.computer.read",
-        requires: ["computer.readFile"],
+        requires: ["computer.readFile", "computer.execute"],
         effect: "read",
       },
       write: {
