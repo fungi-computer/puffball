@@ -59,6 +59,7 @@ const method = Schema.Struct({
   precheck: Schema.optional(
     Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   ),
+  firstRead: Schema.optional(Schema.Literal(true)),
   present: Schema.optional(
     Schema.Struct({
       verb: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32)),
@@ -125,6 +126,38 @@ export const appApiSchema: Schema.Codec<AppApi> = Schema.Struct({
     ),
   ),
 }).pipe(
+  Schema.check(
+    Schema.makeFilter(
+      (api) => {
+        const first = Object.values(api.methods).filter(
+          (method) => method.firstRead === true,
+        );
+        // A first read is started for the shell with no input and no approval,
+        // so it is one visible read that takes nothing.
+        const takesNothing = (input: Schema.JsonObject) =>
+          Object.keys(
+            Schema.is(Schema.JsonObject)(input.properties)
+              ? input.properties
+              : {},
+          ).length === 0 &&
+          !(Array.isArray(input.required) && input.required.length > 0);
+        return (
+          first.length <= 1 &&
+          first.every(
+            (method) =>
+              method.effect === "read" &&
+              method.hidden !== true &&
+              method.precheck === undefined &&
+              takesNothing(method.input),
+          )
+        );
+      },
+      {
+        message:
+          "An App declares at most one first read: a visible read with no input",
+      },
+    ),
+  ),
   Schema.check(
     Schema.makeFilter(
       (api) => {

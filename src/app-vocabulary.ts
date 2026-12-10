@@ -162,6 +162,8 @@ export type AppApi = Readonly<{
         label?: string | undefined;
         /** A write names the hidden read method the Hub calls with its input before asking anyone to approve it. */
         precheck?: string | undefined;
+        /** The one read the Hub starts when this App's shell lease is prepared. */
+        firstRead?: true | undefined;
         /** Finished calls read as a person-facing row projected by the App's hidden `present` method. */
         present?: Readonly<{ verb: string }> | undefined;
       }>

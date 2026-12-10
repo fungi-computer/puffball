@@ -1,5 +1,14 @@
 # @fungi.computer/puffball
 
+## 0.22.4
+
+### Patch Changes
+
+- Changes since 0.22.3:
+
+  - fix(hub): confine the early first read to the shell and bound its wait
+  - perf(hub): start a shell's declared first read when its lease is prepared
+
 ## 0.22.3
 
 ### Patch Changes

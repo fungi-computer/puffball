@@ -89,6 +89,31 @@ describe("digest-covered App API declaration", () => {
     expect(() => decodeApi(presented(""))).toThrow();
     expect(() => decodeApi(presented("x".repeat(33)))).toThrow();
   });
+  test("declares at most one first read: a visible read with no input", () => {
+    const decodeApi = Schema.decodeUnknownSync(appApiSchema);
+    const first = {
+      ...api.methods.read,
+      input: { type: "object", properties: {}, additionalProperties: false },
+      firstRead: true as const,
+    };
+    expect(decodeApi({ methods: { a: first } }).methods.a?.firstRead).toBe(
+      true,
+    );
+    for (const methods of [
+      { a: first, b: first },
+      { a: { ...first, effect: "write" } },
+      { a: { ...first, hidden: true } },
+      { a: { ...first, precheck: "b" } },
+      { a: { ...api.methods.read, firstRead: true } },
+      {
+        a: {
+          ...first,
+          input: { type: "object", properties: {}, required: ["x"] },
+        },
+      },
+    ])
+      expect(() => decodeApi({ methods })).toThrow();
+  });
   test("pins a declared tool family and refuses invalid discovery references", () => {
     const familyApi = {
       methods: {

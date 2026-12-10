@@ -775,6 +775,7 @@ type AppApi = Readonly<{
         hidden?: true;
         label?: string;
         precheck?: string;
+        firstRead?: true;
         present?: Readonly<{
           verb: string;
         }>;
