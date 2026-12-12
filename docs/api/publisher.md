@@ -41,6 +41,7 @@ new SitePublicationError(...args): SitePublicationError;
 ```ts
 Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
   code: Schema.Literals(sitePublicationCodes),
+  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
 }).constructor;
 ```
 
@@ -64,7 +65,23 @@ readonly code:
 ```ts
 Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
   code: Schema.Literals(sitePublicationCodes),
+  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
 }).code;
+```
+
+##### reason?
+
+```ts
+readonly optional reason?: "agent_not_granted";
+```
+
+###### Inherited from
+
+```ts
+Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
+  code: Schema.Literals(sitePublicationCodes),
+  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+}).reason;
 ```
 
 ## Type Aliases
@@ -213,6 +230,16 @@ One publication rejection code.
 
 ---
 
+### SitePublicationReason
+
+```ts
+type SitePublicationReason = (typeof sitePublicationReasons)[number];
+```
+
+One closed refusal reason.
+
+---
+
 ### SitePublicationResult
 
 ```ts
@@ -227,6 +254,7 @@ type SitePublicationResult =
   | Readonly<{
       kind: "rejected";
       code: SitePublicationCode;
+      reason?: SitePublicationReason;
     }>;
 ```
 
@@ -579,6 +607,18 @@ const sitePublicationCodes: readonly [
 ```
 
 Closed rejection vocabulary for publication and retry lookup.
+
+---
+
+### sitePublicationReasons
+
+```ts
+const sitePublicationReasons: readonly ["agent_not_granted"];
+```
+
+Which check refused, when the coarse code does not say. Closed and free of ids.
+`agent_not_granted` is the same reason Agent App actions use: the Team owner has
+not given this Agent the Team Git "Publish Apps" permission.
 
 ---
 

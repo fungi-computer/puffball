@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.22.6
+
+### Patch Changes
+
+- Changes since 0.22.5:
+
+  - fix(hub): say why an Agent's site publish was denied
+
 ## 0.22.5
 
 ### Patch Changes
