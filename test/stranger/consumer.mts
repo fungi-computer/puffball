@@ -1,4 +1,10 @@
 import {
+  abandonedByClient,
+  markStorageRequestAbandonment,
+  reportAbandonedRequest,
+  retainRequestAbandonment,
+} from "@fungi.computer/puffball/server-failure-facts";
+import {
   parseAppMethodCallContext,
   type AppMethodCallContext,
   type HostActor,
@@ -126,3 +132,15 @@ const claimedOriginBinding: BackgroundBinding = {
 const claimedAdmission: ClaimedJobAdmission =
   await claimedOriginBinding.admit(packedOrigin);
 void claimedAdmission;
+
+const storageFailure = new Error(
+  "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+);
+const marked: boolean = markStorageRequestAbandonment(storageFailure);
+const closed = retainRequestAbandonment(
+  storageFailure,
+  new Error("unavailable"),
+);
+const abandoned: boolean = abandonedByClient(undefined, closed);
+const handled: boolean = reportAbandonedRequest(closed, () => undefined);
+void [marked, abandoned, handled];

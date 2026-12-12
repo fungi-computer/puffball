@@ -24,4 +24,5 @@
 | [inbox](inbox.md)                                                   | -           |
 | [index](index.md)                                                   | -           |
 | [publisher](publisher.md)                                           | -           |
+| [server-failure-facts](server-failure-facts.md)                     | -           |
 | [testing](testing.md)                                               | -           |

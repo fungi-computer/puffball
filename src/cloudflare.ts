@@ -1,4 +1,8 @@
 import {
+  retainRequestAbandonment,
+  markStorageRequestAbandonment,
+} from "./server-failure-facts.js";
+import {
   artifactDispositionSchemaSql,
   artifactDispositionReadbackSchema,
   createD1ArtifactDispositions,
@@ -3008,8 +3012,9 @@ function storeOperation<Value>(
   return operation()
     .then((value) => ({ kind: "success" as const, value }))
     .catch((cause: unknown) => {
+      markStorageRequestAbandonment(cause);
       reportFailure("persist App Release operation", cause);
-      return unavailableValue<Value>();
+      return retainRequestAbandonment(cause, unavailableValue<Value>());
     });
 }
 

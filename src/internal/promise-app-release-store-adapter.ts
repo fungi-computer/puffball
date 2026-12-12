@@ -1,3 +1,4 @@
+import { retainRequestAbandonment } from "../server-failure-facts.js";
 import type * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -136,7 +137,10 @@ function fromPromise<Value>(
   }).pipe(
     Effect.flatMap((result) =>
       Effect.try({
-        try: () => decodeResult(result),
+        try: () =>
+          Result.map(decodeResult(result), (decoded) =>
+            retainRequestAbandonment(result, decoded),
+          ),
         catch: invalidStoreResult,
       }).pipe(Effect.flatMap(storeOutcome)),
     ),
@@ -151,12 +155,12 @@ function storeOutcome<Value>(
     onSuccess: (result) =>
       result.kind === "success"
         ? Effect.succeed(result.value)
-        : Effect.fail(result.failure),
+        : Effect.fail(retainRequestAbandonment(result, result.failure)),
   });
 }
 
-function unavailable(): AppReleaseStoreFailure {
-  return { kind: "unavailable" };
+function unavailable(cause?: unknown): AppReleaseStoreFailure {
+  return retainRequestAbandonment(cause, { kind: "unavailable" });
 }
 
 function invalidStoreResult() {

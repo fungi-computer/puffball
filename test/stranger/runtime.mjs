@@ -1,3 +1,10 @@
+import assert from "node:assert/strict";
+import {
+  abandonedByClient,
+  markStorageRequestAbandonment,
+  reportAbandonedRequest,
+  retainRequestAbandonment,
+} from "@fungi.computer/puffball/server-failure-facts";
 import {
   hostActorSchema,
   workflowAttestationSchema,
@@ -30,7 +37,6 @@ if (
     "Packed runtime caller parser did not preserve trusted attribution",
   );
 
-import assert from "node:assert/strict";
 const armedBy = hostActorSchema.parse({
   kind: "agent",
   agentId: "agent_stranger",
@@ -147,3 +153,27 @@ assert.deepEqual(
   }),
   { kind: "refused", code: "access_changed" },
 );
+
+const storageFailure = new Error(
+  "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+);
+assert.equal(markStorageRequestAbandonment(storageFailure), true);
+const closed = retainRequestAbandonment(
+  storageFailure,
+  new Error("unavailable"),
+);
+assert.equal(abandonedByClient(undefined, closed), true);
+let reports = 0;
+assert.equal(
+  reportAbandonedRequest(closed, () => {
+    reports += 1;
+  }),
+  true,
+);
+assert.equal(
+  reportAbandonedRequest(storageFailure, () => {
+    reports += 1;
+  }),
+  true,
+);
+assert.equal(reports, 1);

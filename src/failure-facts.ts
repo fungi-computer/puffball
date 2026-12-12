@@ -1,3 +1,4 @@
+import { readDiagnostic as read } from "./internal/diagnostic-read.js";
 import * as z from "zod";
 
 /** Diagnostic-only decoder for D1/SQLite's textual error representation.
@@ -110,18 +111,6 @@ function thrownAt(cause: Error): string | undefined {
 }
 
 const nameSchema = z.string().regex(/^[A-Za-z_$][\w$.]{0,63}$/u);
-
-type Read<Value> =
-  Readonly<{ kind: "read"; value: Value }> | Readonly<{ kind: "unreadable" }>;
-
-/** One read of a possibly hostile error: a getter that throws is `unreadable`, never a rejection. */
-function read<Value>(from: () => Value): Read<Value> {
-  try {
-    return { kind: "read", value: from() };
-  } catch {
-    return { kind: "unreadable" };
-  }
-}
 
 /** What a failure says about itself without its message: classes and places, never text. */
 export type FailureFacts = {

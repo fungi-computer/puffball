@@ -1,5 +1,15 @@
 # @fungi.computer/puffball
 
+## 0.22.7
+
+### Patch Changes
+
+- Changes since 0.22.6:
+
+  - fix(hub): keep abandonment classification out of browser bundles
+  - fix(hub): require storage provenance for abandonment
+  - fix(hub): log abandoned requests once at info
+
 ## 0.22.6
 
 ### Patch Changes

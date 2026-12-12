@@ -1,3 +1,9 @@
+import {
+  abandonedByClient,
+  markStorageRequestAbandonment,
+} from "../src/server-failure-facts.js";
+import { createD1AppReleaseStore } from "../src/cloudflare.js";
+import { createAppReleaseCatalog, parseReleaseId } from "../src/index.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as z from "zod";
 import {
@@ -269,4 +275,116 @@ it("ends a truncated issue list with a +N more marker", () => {
   const issues = describeZodIssues(parsed.error);
   expect(issues).toHaveLength(11);
   expect(issues.at(-1)).toEqual({ path: "+3 more", code: "truncated" });
+});
+
+it("reports an abandoned App Release rejection once at info", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const cause = new Error(
+    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  );
+  markStorageRequestAbandonment(cause);
+  reportFailure("catalog read", cause);
+  reportFailure("catalog boundary", new Error("D1_ERROR", { cause }));
+  expect(errors).not.toHaveBeenCalled();
+  expect(infos).toHaveBeenCalledTimes(1);
+  expect(String(infos.mock.calls[0]?.[0])).toContain(
+    '"event":"hub_request_abandoned"',
+  );
+});
+
+it("keeps a real database fault in a mixed aggregate at error level", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  reportFailure(
+    "catalog read",
+    new AggregateError([
+      new Error(
+        "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+      ),
+      new Error("D1_ERROR: database is locked"),
+    ]),
+  );
+  expect(errors).toHaveBeenCalledTimes(1);
+  expect(infos).not.toHaveBeenCalled();
+});
+
+it("requires storage evidence in addition to an aborted client signal", () => {
+  const controller = new AbortController();
+  const request = new Request("https://hub.test", {
+    signal: controller.signal,
+  });
+  expect(abandonedByClient(request, new Error("D1_ERROR"))).toBe(false);
+  controller.abort();
+  expect(abandonedByClient(request)).toBe(false);
+  expect(abandonedByClient(request, new Error("D1_ERROR"))).toBe(false);
+});
+
+it("retains abandonment through the real D1 store, decoder and catalog without changing the public failure", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const cause = new Error(
+    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  );
+  const reject = () => Promise.reject(cause);
+  const statement = {
+    bind: () => statement,
+    first: reject,
+    all: reject,
+    run: reject,
+  };
+  const catalog = createAppReleaseCatalog({
+    store: createD1AppReleaseStore({ prepare: () => statement, batch: reject }),
+    artifactReader: { read: () => Promise.resolve({ kind: "missing" }) },
+  });
+  const outcome = await Promise.allSettled([
+    catalog.resolveEligibleAppMetadata(parseReleaseId("rel_abandoned")),
+  ]);
+  const result = outcome[0];
+  expect(result.status).toBe("rejected");
+  if (result.status !== "rejected" || !(result.reason instanceof Error))
+    throw new Error("Expected unavailable catalog");
+  expect(result.reason).toMatchObject({
+    name: "AppReleaseStoreUnavailableError",
+    message: "App Release store is unavailable",
+  });
+  expect(Object.hasOwn(result.reason, "cause")).toBe(false);
+  expect(abandonedByClient(undefined, result.reason)).toBe(true);
+  reportFailure("catalog outer boundary", result.reason);
+  expect(errors).not.toHaveBeenCalled();
+  expect(infos).toHaveBeenCalledTimes(1);
+});
+
+it("accepts only exact orphaned I/O at the storage boundary and its direct D1 wrapper", () => {
+  const runtime = new Error(
+    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  );
+  const direct = new Error("D1_ERROR: query failed", { cause: runtime });
+  expect(
+    markStorageRequestAbandonment(
+      new Error("MCP connection refused: " + runtime.message),
+    ),
+  ).toBe(false);
+  expect(
+    markStorageRequestAbandonment(new Error(runtime.message + " extra")),
+  ).toBe(false);
+  expect(
+    markStorageRequestAbandonment(
+      new Error("D1_ERROR: query failed", {
+        cause: new Error("outer", { cause: runtime }),
+      }),
+    ),
+  ).toBe(false);
+  expect(markStorageRequestAbandonment(direct)).toBe(true);
+  expect(abandonedByClient(undefined, direct)).toBe(true);
+  const controller = new AbortController();
+  const request = new Request("https://hub.test", {
+    signal: controller.signal,
+  });
+  expect(abandonedByClient(request, direct)).toBe(false);
+  controller.abort();
+  expect(abandonedByClient(request, direct)).toBe(true);
+  expect(
+    abandonedByClient(request, new Error("D1_ERROR: database is locked")),
+  ).toBe(false);
 });

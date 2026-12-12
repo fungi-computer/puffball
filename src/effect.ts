@@ -1,3 +1,4 @@
+import { retainRequestAbandonment } from "./server-failure-facts.js";
 import type * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import {
@@ -868,7 +869,7 @@ function storePortFailure(
   failure: AppReleaseStorePortFailure,
 ): AppReleaseStoreUnavailableError | AppReleaseInvalidStoreResultError {
   return failure.kind === "unavailable"
-    ? storeUnavailable()
+    ? retainRequestAbandonment(failure, storeUnavailable())
     : invalidStoreResult();
 }
 

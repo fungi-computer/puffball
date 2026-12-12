@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.22.6",
+  "version": "0.22.7",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -14,6 +14,10 @@
     "./failure-facts": {
       "types": "./dist/failure-facts.d.ts",
       "import": "./dist/failure-facts.js"
+    },
+    "./server-failure-facts": {
+      "types": "./dist/server-failure-facts.d.ts",
+      "import": "./dist/server-failure-facts.js"
     },
     "./effect": {
       "types": "./dist/effect.d.ts",

@@ -6,6 +6,7 @@
     "src/index.ts",
     "src/effect.ts",
     "src/failure-facts.ts",
+    "src/server-failure-facts.ts",
     "src/cloudflare.ts",
     "src/publisher.ts",
     "src/backend.ts",
