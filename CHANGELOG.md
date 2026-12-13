@@ -1,5 +1,16 @@
 # @fungi.computer/puffball
 
+## 0.23.0
+
+### Minor Changes
+
+- Changes since 0.22.7:
+
+  - feat(sites): enable team-only publication and visibility
+  - feat(sites): open team-only sites through live member admission
+  - fix(sites): retain private selections through worker invocation admission
+  - feat(sites): admit private sites with short-lived ed25519 grants
+
 ## 0.22.7
 
 ### Patch Changes

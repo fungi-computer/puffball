@@ -149,7 +149,6 @@ export const sitePublicationCodes = [
   "conflict",
   "limit",
   "unavailable",
-  "private_unavailable",
 ] as const;
 /** One publication rejection code. */
 export type SitePublicationCode = (typeof sitePublicationCodes)[number];
@@ -175,7 +174,7 @@ export type SitePublicationResult =
       kind: "published";
       siteId: string;
       url: string;
-      visibility: "public" | "unlisted";
+      visibility: "public" | "unlisted" | "private";
       releaseId: string;
     }>
   | Readonly<{
@@ -189,6 +188,7 @@ export type AdmittedSitePublication = SitePublicationRequest &
   Readonly<{
     teamId: string;
     actorId: string;
+    teamOrigin?: string | undefined;
     siteLimit: number;
   }>;
 
@@ -236,6 +236,7 @@ export type SiteInfo = Readonly<{
 }> &
   (
     | Readonly<{ visibility: "public" }>
+    | Readonly<{ visibility: "private" }>
     | Readonly<{ visibility: "unlisted"; shareUrl: string }>
   );
 /** Current admitted Site projections or one closed rejection. */

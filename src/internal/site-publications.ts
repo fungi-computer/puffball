@@ -109,14 +109,16 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
       input:
         | { kind: "public"; route: string }
         | { kind: "unlisted"; capability: string }
-        | { kind: "surface"; siteId: string },
+        | { kind: "surface"; siteId: string }
+        | { kind: "private"; siteId: string },
     ): Effect.Effect<SiteDelivery | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
           let key: string;
           if (input.kind === "public") key = input.route;
-          else if (input.kind === "surface") key = input.siteId;
+          else if (input.kind === "surface" || input.kind === "private")
+            key = input.siteId;
           else {
             if (!/^[A-Za-z0-9_-]{43}$/u.test(input.capability)) return null;
             const decoded = Buffer.from(input.capability, "base64url");
@@ -130,8 +132,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
               createHash("sha256").update(input.capability).digest("hex");
           }
           const clauses = {
-            surface:
-              "s.public_surface_id=? AND s.site_visibility IN ('public','unlisted')",
+            private: "s.public_surface_id=? AND s.site_visibility='private'",
+            // App Invocation re-admits a host-selected Site by identity and revision.
+            surface: "s.public_surface_id=?",
             public: "s.stable_route=? AND s.site_visibility='public'",
             unlisted: "s.site_link_digest=? AND s.site_visibility='unlisted'",
           };
@@ -325,13 +328,6 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
         if (before.site_deleted === 1 && operation.kind !== "delete")
           return yield* Effect.fail(
             new SitePublicationError({ code: "denied" }),
-          );
-        if (
-          operation.kind === "visibility" &&
-          operation.visibility === "private"
-        )
-          return yield* Effect.fail(
-            new SitePublicationError({ code: "private_unavailable" }),
           );
         if (
           operation.kind === "rotate" &&

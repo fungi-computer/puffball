@@ -50,14 +50,7 @@ Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
 ##### code
 
 ```ts
-readonly code:
-  | "invalid"
-  | "denied"
-  | "unavailable"
-  | "conflict"
-  | "too_large"
-  | "limit"
-  | "private_unavailable";
+readonly code: "invalid" | "denied" | "unavailable" | "conflict" | "too_large" | "limit";
 ```
 
 ###### Inherited from
@@ -248,7 +241,7 @@ type SitePublicationResult =
       kind: "published";
       siteId: string;
       url: string;
-      visibility: "public" | "unlisted";
+      visibility: "public" | "unlisted" | "private";
       releaseId: string;
     }>
   | Readonly<{
@@ -269,6 +262,7 @@ type AdmittedSitePublication = SitePublicationRequest &
   Readonly<{
     teamId: string;
     actorId: string;
+    teamOrigin?: string;
     siteLimit: number;
   }>;
 ```
@@ -317,6 +311,9 @@ type SiteInfo = Readonly<{
 }> &
   | Readonly<{
   visibility: "public";
+}>
+  | Readonly<{
+  visibility: "private";
 }>
   | Readonly<{
   visibility: "unlisted";
@@ -602,7 +599,6 @@ const sitePublicationCodes: readonly [
   "conflict",
   "limit",
   "unavailable",
-  "private_unavailable",
 ];
 ```
 
