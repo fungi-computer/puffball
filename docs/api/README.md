@@ -25,4 +25,5 @@
 | [index](index.md)                                                   | -           |
 | [publisher](publisher.md)                                           | -           |
 | [server-failure-facts](server-failure-facts.md)                     | -           |
+| [sql-storage](sql-storage.md)                                       | -           |
 | [testing](testing.md)                                               | -           |

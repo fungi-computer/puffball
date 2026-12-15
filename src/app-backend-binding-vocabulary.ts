@@ -214,6 +214,16 @@ export const appBackendBindingKinds = {
   MEDIA: {
     name: "MEDIA",
     operations: {
+      "voices.list": {
+        cap: "app.media.read",
+        requires: ["media.generation"],
+        effect: "read",
+      },
+      "voices.keep": {
+        cap: "app.media.generate",
+        requires: ["media.generation"],
+        effect: "write",
+      },
       models: {
         cap: "app.media.read",
         requires: ["media.generation"],

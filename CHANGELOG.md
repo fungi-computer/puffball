@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.24.0
+
+### Minor Changes
+
+- Changes since 0.23.1:
+
+  - feat(darkroom): retain team preset voices behind shared media hosts
+
 ## 0.23.1
 
 ### Patch Changes

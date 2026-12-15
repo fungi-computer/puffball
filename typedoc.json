@@ -18,7 +18,8 @@
     "src/app-event-facts.ts",
     "src/git-representation.ts",
     "src/inbox.ts",
-    "src/background-replay.ts"
+    "src/background-replay.ts",
+    "src/sql-storage.ts"
   ],
   "tsconfig": "tsconfig.json",
   "out": "docs/api",

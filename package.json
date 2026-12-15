@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -106,6 +106,10 @@
     "./background-replay": {
       "types": "./dist/background-replay.d.ts",
       "import": "./dist/background-replay.js"
+    },
+    "./sql-storage": {
+      "types": "./dist/sql-storage.d.ts",
+      "import": "./dist/sql-storage.js"
     }
   },
   "files": [
