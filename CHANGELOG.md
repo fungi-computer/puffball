@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.23.1
+
+### Patch Changes
+
+- Changes since 0.23.0:
+
+  - fix(apps): finish owner-approved agent publishing
+
 ## 0.23.0
 
 ### Minor Changes

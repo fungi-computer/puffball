@@ -157,7 +157,10 @@ export type SitePublicationCode = (typeof sitePublicationCodes)[number];
  * ids. `agent_not_granted` is the same reason Agent App actions use: the Team
  * owner has not given this Agent the Team Git "Publish Apps" permission.
  */
-export const sitePublicationReasons = ["agent_not_granted"] as const;
+export const sitePublicationReasons = [
+  "agent_not_granted",
+  "site_link_keyring_missing",
+] as const;
 /** One closed refusal reason. */
 export type SitePublicationReason = (typeof sitePublicationReasons)[number];
 /** Typed internal failure closed to a plain RPC rejection at the host boundary. */

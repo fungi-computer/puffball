@@ -65,7 +65,7 @@ Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
 ##### reason?
 
 ```ts
-readonly optional reason?: "agent_not_granted";
+readonly optional reason?: "agent_not_granted" | "site_link_keyring_missing";
 ```
 
 ###### Inherited from
@@ -609,7 +609,10 @@ Closed rejection vocabulary for publication and retry lookup.
 ### sitePublicationReasons
 
 ```ts
-const sitePublicationReasons: readonly ["agent_not_granted"];
+const sitePublicationReasons: readonly [
+  "agent_not_granted",
+  "site_link_keyring_missing",
+];
 ```
 
 Which check refused, when the coarse code does not say. Closed and free of ids.
