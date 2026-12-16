@@ -229,6 +229,15 @@ export const appBackendBindingKinds = {
         requires: ["media.generation"],
         effect: "read",
       },
+      assemble: {
+        cap: "app.media.generate",
+        requires: [
+          "media.generation",
+          "computer.readFile",
+          "computer.writeFile",
+        ],
+        effect: "write",
+      },
       generate: {
         cap: "app.media.generate",
         requires: ["media.generation", "computer.writeFile"],

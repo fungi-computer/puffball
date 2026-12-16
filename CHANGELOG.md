@@ -1,5 +1,19 @@
 # @fungi.computer/puffball
 
+## 0.25.0
+
+### Minor Changes
+
+- Changes since 0.24.0:
+
+  - fix(media): release refused assemblies and preserve voice facts
+  - feat(prints): assemble character dialogue with retained media
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.2.2
+
 ## 0.24.0
 
 ### Minor Changes
