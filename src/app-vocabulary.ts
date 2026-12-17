@@ -111,6 +111,63 @@ export const appCapabilityIds = [
   "channels.read",
   "channels.personal.manage",
 ] as const;
+/**
+ * What Full access means for a method that requires this capability: `auto`
+ * lets an Agent with Full access run it unasked; `human` always asks a person,
+ * because it publishes, builds, spends, or changes Agents, authority, members
+ * or keys. Every capability must decide: the record type has no default, so a
+ * new capability id does not compile until it is classified here.
+ */
+export const appCapabilityFullAccess = {
+  approvals: "human",
+  "team.issue-index.read": "auto",
+  "agent.list": "auto",
+  "agent.manage": "human",
+  "agent.rename": "auto",
+  "agent.avatar": "auto",
+  "agent.instructions": "human",
+  "agent.toolPolicy": "human",
+  "agent.extensions": "human",
+  "agent.stop": "auto",
+  "agent.read": "auto",
+  "agent.send": "auto",
+  "computer.list": "auto",
+  "computer.readFile": "auto",
+  "computer.writeFile": "auto",
+  "computer.execute": "auto",
+  "computer.create": "human",
+  "llm.generation": "auto",
+  "media.generation": "auto",
+  "media.share": "human",
+  "games:servers": "human",
+  "git.repository": "auto",
+  "apps.open": "auto",
+  "apps.call": "human",
+  "app.storage": "auto",
+  "app.events.emit": "auto",
+  "team.shell": "human",
+  "marketplace.browse": "auto",
+  "marketplace.purchase": "human",
+  "workflow.run": "auto",
+  "workflow.publish": "human",
+  "workflow.arm": "human",
+  world: "human",
+  "channels.read": "auto",
+  "channels.personal.manage": "human",
+} as const satisfies Record<
+  (typeof appCapabilityIds)[number],
+  "auto" | "human"
+>;
+
+/** Whether a method that requires these capabilities may never be auto-approved. */
+export function requiresHumanApproval(
+  requires: readonly (typeof appCapabilityIds)[number][],
+): boolean {
+  return requires.some(
+    (capability) => appCapabilityFullAccess[capability] === "human",
+  );
+}
+
 /** One requestable host capability id. */
 export type AppCapabilityId = (typeof appCapabilityIds)[number];
 

@@ -33,7 +33,9 @@ export {
   appRoles,
   appStorageScopes,
   emptyAppDeclaration,
+  appCapabilityFullAccess,
   isEmptyAppDeclaration,
+  requiresHumanApproval,
 } from "./app-vocabulary.js";
 export type {
   AppApi,

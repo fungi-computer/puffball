@@ -2661,6 +2661,60 @@ installation grants decide. Extend this list here.
 
 ---
 
+### appCapabilityFullAccess
+
+```ts
+const appCapabilityFullAccess: object;
+```
+
+What Full access means for a method that requires this capability: `auto` lets
+an Agent with Full access run it unasked; `human` always asks a person, because
+it publishes, builds, spends, or changes Agents, authority, members or keys.
+Every capability must decide: the record type has no default, so a new
+capability id does not compile until it is classified here.
+
+#### Type Declaration
+
+| Name                                                                    | Type      | Default value |
+| ----------------------------------------------------------------------- | --------- | ------------- |
+| <a id="property-approvals"></a> `approvals`                             | `"human"` | `"human"`     |
+| <a id="property-teamissue-indexread"></a> `team.issue-index.read`       | `"auto"`  | `"auto"`      |
+| <a id="property-agentlist"></a> `agent.list`                            | `"auto"`  | `"auto"`      |
+| <a id="property-agentmanage"></a> `agent.manage`                        | `"human"` | `"human"`     |
+| <a id="property-agentrename"></a> `agent.rename`                        | `"auto"`  | `"auto"`      |
+| <a id="property-agentavatar"></a> `agent.avatar`                        | `"auto"`  | `"auto"`      |
+| <a id="property-agentinstructions"></a> `agent.instructions`            | `"human"` | `"human"`     |
+| <a id="property-agenttoolpolicy"></a> `agent.toolPolicy`                | `"human"` | `"human"`     |
+| <a id="property-agentextensions"></a> `agent.extensions`                | `"human"` | `"human"`     |
+| <a id="property-agentstop"></a> `agent.stop`                            | `"auto"`  | `"auto"`      |
+| <a id="property-agentread"></a> `agent.read`                            | `"auto"`  | `"auto"`      |
+| <a id="property-agentsend"></a> `agent.send`                            | `"auto"`  | `"auto"`      |
+| <a id="property-computerlist"></a> `computer.list`                      | `"auto"`  | `"auto"`      |
+| <a id="property-computerreadfile"></a> `computer.readFile`              | `"auto"`  | `"auto"`      |
+| <a id="property-computerwritefile"></a> `computer.writeFile`            | `"auto"`  | `"auto"`      |
+| <a id="property-computerexecute"></a> `computer.execute`                | `"auto"`  | `"auto"`      |
+| <a id="property-computercreate"></a> `computer.create`                  | `"human"` | `"human"`     |
+| <a id="property-llmgeneration"></a> `llm.generation`                    | `"auto"`  | `"auto"`      |
+| <a id="property-mediageneration"></a> `media.generation`                | `"auto"`  | `"auto"`      |
+| <a id="property-mediashare"></a> `media.share`                          | `"human"` | `"human"`     |
+| <a id="property-gamesservers"></a> `games:servers`                      | `"human"` | `"human"`     |
+| <a id="property-gitrepository"></a> `git.repository`                    | `"auto"`  | `"auto"`      |
+| <a id="property-appsopen"></a> `apps.open`                              | `"auto"`  | `"auto"`      |
+| <a id="property-appscall"></a> `apps.call`                              | `"human"` | `"human"`     |
+| <a id="property-appstorage"></a> `app.storage`                          | `"auto"`  | `"auto"`      |
+| <a id="property-appeventsemit"></a> `app.events.emit`                   | `"auto"`  | `"auto"`      |
+| <a id="property-teamshell"></a> `team.shell`                            | `"human"` | `"human"`     |
+| <a id="property-marketplacebrowse"></a> `marketplace.browse`            | `"auto"`  | `"auto"`      |
+| <a id="property-marketplacepurchase"></a> `marketplace.purchase`        | `"human"` | `"human"`     |
+| <a id="property-workflowrun"></a> `workflow.run`                        | `"auto"`  | `"auto"`      |
+| <a id="property-workflowpublish"></a> `workflow.publish`                | `"human"` | `"human"`     |
+| <a id="property-workflowarm"></a> `workflow.arm`                        | `"human"` | `"human"`     |
+| <a id="property-world"></a> `world`                                     | `"human"` | `"human"`     |
+| <a id="property-channelsread"></a> `channels.read`                      | `"auto"`  | `"auto"`      |
+| <a id="property-channelspersonalmanage"></a> `channels.personal.manage` | `"human"` | `"human"`     |
+
+---
+
 ### appHandlers
 
 ```ts
@@ -2870,6 +2924,26 @@ Parse a canonical local origin-relative stable route.
 [`StableRoute`](#stableroute)
 
 ## Functions
+
+### requiresHumanApproval()
+
+```ts
+function requiresHumanApproval(requires): boolean;
+```
+
+Whether a method that requires these capabilities may never be auto-approved.
+
+#### Parameters
+
+| Parameter  | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `requires` | readonly ( \| `"approvals"` \| `"team.issue-index.read"` \| `"agent.list"` \| `"agent.manage"` \| `"agent.rename"` \| `"agent.avatar"` \| `"agent.instructions"` \| `"agent.toolPolicy"` \| `"agent.extensions"` \| `"agent.stop"` \| `"agent.read"` \| `"agent.send"` \| `"computer.list"` \| `"computer.readFile"` \| `"computer.writeFile"` \| `"computer.execute"` \| `"computer.create"` \| `"llm.generation"` \| `"media.generation"` \| `"media.share"` \| `"games:servers"` \| `"git.repository"` \| `"apps.open"` \| `"apps.call"` \| `"app.storage"` \| `"app.events.emit"` \| `"team.shell"` \| `"marketplace.browse"` \| `"marketplace.purchase"` \| `"workflow.run"` \| `"workflow.publish"` \| `"workflow.arm"` \| `"world"` \| `"channels.read"` \| `"channels.personal.manage"`)[] |
+
+#### Returns
+
+`boolean`
+
+---
 
 ### isEmptyAppDeclaration()
 

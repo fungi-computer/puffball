@@ -1,5 +1,16 @@
 # @fungi.computer/puffball
 
+## 0.25.3
+
+### Patch Changes
+
+- Changes since 0.25.2:
+
+  - fix(approvals): everyday capabilities run unasked under Full access
+  - fix(approvals): required per-capability Full access decision, Oyster
+    human-only
+  - fix(approvals): truthful Full access, audit, human-only methods
+
 ## 0.25.2
 
 ### Patch Changes
