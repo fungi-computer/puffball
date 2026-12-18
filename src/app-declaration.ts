@@ -352,9 +352,55 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
     ),
   );
 
+/** Controls, line breaks and text-direction marks hide or reorder the words around them. */
+const unseenCharacters =
+  / *[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}][ \p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]*/gu;
+
+/** Characters that draw nothing, such as zero-width spaces and joiners. */
+const blankCharacters = /[\s\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * Another party's words, safe to show inside the host's own question: one line,
+ * in reading order. Undefined when nothing in them can be seen.
+ */
+export function plainLine(text: string): string | undefined {
+  const plain = text.replace(unseenCharacters, " ").trim();
+  return plain.replace(blankCharacters, "") === "" ? undefined : plain;
+}
+
+/**
+ * The name an App declares, safe to show in the host's own questions
+ * ("Approve X's permissions?"). Releases stored before such names were refused
+ * still open, so read every stored name through this.
+ */
+export function appDisplayName(
+  declaration: Pick<AppDeclaration, "displayName"> | null | undefined,
+): string | undefined {
+  const name = declaration?.displayName;
+  return name === undefined ? undefined : plainLine(name);
+}
+
+/** Whether a new Release may carry this name; a stored one is never refused for it. */
+export function hasPlainName(
+  declaration: Pick<AppDeclaration, "displayName"> | null | undefined,
+): boolean {
+  const name = declaration?.displayName;
+  return (
+    name === undefined ||
+    (name.search(unseenCharacters) === -1 && plainLine(name) !== undefined)
+  );
+}
+
 /** Boundary codec for the digest-covered {@link AppDeclaration}; Gills require `view`. */
 export const appDeclarationSchema: Schema.Codec<AppDeclaration> =
-  declarationSchemaFor(appDeclaredGillSchema);
+  declarationSchemaFor(appDeclaredGillSchema).pipe(
+    Schema.check(
+      Schema.makeFilter(hasPlainName, {
+        message:
+          "An App name needs visible characters, without control or text-direction ones",
+      }),
+    ),
+  );
 
 /**
  * Boundary codec for a declaration read from an immutable stored Release root or

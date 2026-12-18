@@ -79,6 +79,16 @@ Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
 
 ## Type Aliases
 
+### AppSourceSharing
+
+```ts
+type AppSourceSharing = Schema.Schema.Type<typeof appSourceSharingSchema>;
+```
+
+Publisher permission and retained license for copying App source.
+
+---
+
 ### TeamAppTemplateSeed
 
 ```ts
@@ -88,7 +98,7 @@ type TeamAppTemplateSeed = Readonly<{
 }>;
 ```
 
-Exact first-party platform seed from which a Team-owned App was forked.
+Pinned builder origin, independent of source sharing and host trust.
 
 ---
 
@@ -171,11 +181,42 @@ Team-scoped decision for publishing a registered App.
 type TeamAppPublisherRegistry = Readonly<{
   read: Promise<TeamAppPublisherRegistrationRead>;
   register: Promise<TeamAppPublisherRegistrationCreate>;
+  setSourceSharing: Promise<"denied" | "updated">;
   authorize: Promise<TeamAppPublicationAuthorization>;
 }>;
 ```
 
 Durable App publisher facts; Team membership remains owned by Hub.
+
+---
+
+### AppSourceForkRefusal
+
+```ts
+type AppSourceForkRefusal = keyof typeof appSourceForkRefusals;
+```
+
+A portable reason an installed App could not be forked.
+
+---
+
+### AppSourceForkResult
+
+```ts
+type AppSourceForkResult =
+  | Readonly<{
+      kind: "forked";
+      appId: string;
+      repository: string;
+    }>
+  | Readonly<{
+      kind: "refused";
+      code: AppSourceForkRefusal;
+      message: string;
+    }>;
+```
+
+Stable destination receipt or plain refusal from either host.
 
 ---
 
@@ -409,6 +450,26 @@ repository.
 
 ---
 
+### appSourceSharingSchema
+
+```ts
+const appSourceSharingSchema: Union<
+  readonly [
+    Struct<{
+      kind: Literal<"private">;
+    }>,
+    Struct<{
+      kind: Literal<"forkable">;
+      license: String;
+    }>,
+  ]
+>;
+```
+
+Publisher-owned permission to copy source, independent of App permissions.
+
+---
+
 ### teamAppPublisherRegistrationSchema
 
 ```ts
@@ -427,6 +488,26 @@ const teamAppPublisherRegistrationSchema: Struct<{
       }>,
     ]
   >;
+  sourceSharing: optionalKey<
+    Union<
+      readonly [
+        Struct<{
+          kind: Literal<"private">;
+        }>,
+        Struct<{
+          kind: Literal<"forkable">;
+          license: String;
+        }>,
+      ]
+    >
+  >;
+  forkedFrom: optionalKey<
+    Struct<{
+      appId: refine<AppId, String>;
+      releaseId: refine<ReleaseId, String>;
+      license: String;
+    }>
+  >;
   templateSeed: optionalKey<
     Struct<{
       appId: refine<AppId, String>;
@@ -437,6 +518,108 @@ const teamAppPublisherRegistrationSchema: Struct<{
 ```
 
 Team-owned publication authority for one separately registered App.
+
+---
+
+### appSourceForkRefusals
+
+```ts
+const appSourceForkRefusals: object;
+```
+
+Policy refusals are safe to show on either host; provider diagnostics stay in
+the cause.
+
+#### Type Declaration
+
+| Name                                                                            | Type                                                                                                                                                             | Default value                                                                                                                                                    |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <a id="property-publisher_missing"></a> `publisher_missing`                     | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `publisher_missing.status`                                                      | `503`                                                                                                                                                            | `503`                                                                                                                                                            |
+| `publisher_missing.message`                                                     | `"App forking is not configured: the Publisher binding is missing."`                                                                                             | `"App forking is not configured: the Publisher binding is missing."`                                                                                             |
+| <a id="property-owner_required"></a> `owner_required`                           | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `owner_required.status`                                                         | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `owner_required.message`                                                        | `"Only Team owners and admins can fork this App."`                                                                                                               | `"Only Team owners and admins can fork this App."`                                                                                                               |
+| <a id="property-not_a_member"></a> `not_a_member`                               | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `not_a_member.status`                                                           | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `not_a_member.message`                                                          | `"You are not a member of this Team."`                                                                                                                           | `"You are not a member of this Team."`                                                                                                                           |
+| <a id="property-role_lacks_capability"></a> `role_lacks_capability`             | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `role_lacks_capability.status`                                                  | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `role_lacks_capability.message`                                                 | `"Your Team role cannot fork Apps."`                                                                                                                             | `"Your Team role cannot fork Apps."`                                                                                                                             |
+| <a id="property-not_installed"></a> `not_installed`                             | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `not_installed.status`                                                          | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `not_installed.message`                                                         | `"This App is not installed here, so it cannot be forked."`                                                                                                      | `"This App is not installed here, so it cannot be forked."`                                                                                                      |
+| <a id="property-invalid_request"></a> `invalid_request`                         | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `invalid_request.status`                                                        | `400`                                                                                                                                                            | `400`                                                                                                                                                            |
+| `invalid_request.message`                                                       | `"The App source fork request has invalid identities."`                                                                                                          | `"The App source fork request has invalid identities."`                                                                                                          |
+| <a id="property-fork_conflict"></a> `fork_conflict`                             | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `fork_conflict.status`                                                          | `409`                                                                                                                                                            | `409`                                                                                                                                                            |
+| `fork_conflict.message`                                                         | `"The destination repository or its recorded source does not match this fork request. Start a new fork request with a different name."`                          | `"The destination repository or its recorded source does not match this fork request. Start a new fork request with a different name."`                          |
+| <a id="property-source_metadata_unavailable"></a> `source_metadata_unavailable` | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `source_metadata_unavailable.status`                                            | `503`                                                                                                                                                            | `503`                                                                                                                                                            |
+| `source_metadata_unavailable.message`                                           | `"The App source registration could not be read or saved. Retry the same fork request."`                                                                         | `"The App source registration could not be read or saved. Retry the same fork request."`                                                                         |
+| <a id="property-provider_unavailable"></a> `provider_unavailable`               | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `provider_unavailable.status`                                                   | `503`                                                                                                                                                            | `503`                                                                                                                                                            |
+| `provider_unavailable.message`                                                  | `"The source repository provider is unavailable. Retry the same fork request."`                                                                                  | `"The source repository provider is unavailable. Retry the same fork request."`                                                                                  |
+| <a id="property-source_private"></a> `source_private`                           | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `source_private.status`                                                         | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `source_private.message`                                                        | `"The publisher keeps this App's source private, so it cannot be forked."`                                                                                       | `"The publisher keeps this App's source private, so it cannot be forked."`                                                                                       |
+| <a id="property-source_not_shared"></a> `source_not_shared`                     | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `source_not_shared.status`                                                      | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `source_not_shared.message`                                                     | `"The publisher has not shared this App's source with permission to fork it."`                                                                                   | `"The publisher has not shared this App's source with permission to fork it."`                                                                                   |
+| <a id="property-source_unavailable"></a> `source_unavailable`                   | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `source_unavailable.status`                                                     | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `source_unavailable.message`                                                    | `"The publisher has not supplied an editable source repository for this App."`                                                                                   | `"The publisher has not supplied an editable source repository for this App."`                                                                                   |
+| <a id="property-release_unavailable"></a> `release_unavailable`                 | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `release_unavailable.status`                                                    | `409`                                                                                                                                                            | `409`                                                                                                                                                            |
+| `release_unavailable.message`                                                   | `"This App has no installed Release available to fork."`                                                                                                         | `"This App has no installed Release available to fork."`                                                                                                         |
+| <a id="property-source_changed"></a> `source_changed`                           | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `source_changed.status`                                                         | `409`                                                                                                                                                            | `409`                                                                                                                                                            |
+| `source_changed.message`                                                        | `"The source repository has changed since this App's installed Release. Publish and select that revision, then start a new fork request with a different name."` | `"The source repository has changed since this App's installed Release. Publish and select that revision, then start a new fork request with a different name."` |
+| <a id="property-build_recipe_unavailable"></a> `build_recipe_unavailable`       | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `build_recipe_unavailable.status`                                               | `503`                                                                                                                                                            | `503`                                                                                                                                                            |
+| `build_recipe_unavailable.message`                                              | `"This App's verified build recipe is unavailable, so its source cannot be forked safely."`                                                                      | `"This App's verified build recipe is unavailable, so its source cannot be forked safely."`                                                                      |
+
+---
+
+### appSourceForkResultSchema
+
+```ts
+const appSourceForkResultSchema: Union<
+  readonly [
+    Struct<{
+      kind: Literal<"forked">;
+      appId: refine<AppId, String>;
+      repository: String;
+    }>,
+    Struct<{
+      kind: Literal<"refused">;
+      code: Literals<
+        (
+          | "publisher_missing"
+          | "owner_required"
+          | "not_a_member"
+          | "role_lacks_capability"
+          | "not_installed"
+          | "invalid_request"
+          | "fork_conflict"
+          | "source_metadata_unavailable"
+          | "provider_unavailable"
+          | "source_private"
+          | "source_not_shared"
+          | "source_unavailable"
+          | "release_unavailable"
+          | "source_changed"
+          | "build_recipe_unavailable"
+        )[]
+      >;
+      message: String;
+    }>,
+  ]
+>;
+```
+
+The native fork reply, shared with App SDK consumers on either host.
 
 ---
 
@@ -670,6 +853,47 @@ A request id names one lifecycle intent; repeating unlisted with a new id
 rotates.
 
 ## Functions
+
+### isAppSourceForkRefusal()
+
+```ts
+function isAppSourceForkRefusal(
+  code,
+): code is
+  | "publisher_missing"
+  | "owner_required"
+  | "not_a_member"
+  | "role_lacks_capability"
+  | "not_installed"
+  | "invalid_request"
+  | "fork_conflict"
+  | "source_metadata_unavailable"
+  | "provider_unavailable"
+  | "source_private"
+  | "source_not_shared"
+  | "source_unavailable"
+  | "release_unavailable"
+  | "source_changed"
+  | "build_recipe_unavailable";
+```
+
+Recognize a refusal code at an App or host transport boundary.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `code`    | `string` |
+
+#### Returns
+
+code is "publisher\_missing" \| "owner\_required" \| "not\_a\_member" \|
+"role\_lacks\_capability" \| "not\_installed" \| "invalid\_request" \|
+"fork\_conflict" \| "source\_metadata\_unavailable" \| "provider\_unavailable"
+\| "source\_private" \| "source\_not\_shared" \| "source\_unavailable" \|
+"release\_unavailable" \| "source\_changed" \| "build\_recipe\_unavailable"
+
+---
 
 ### siteTrafficDay()
 

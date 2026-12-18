@@ -6,6 +6,8 @@ import {
   appBuildJsonSchema,
   appMediaType,
   appDeclarationSchema,
+  appDisplayName,
+  storedAppDeclarationSchema,
   createAppBuild,
   emptyAppDeclaration,
   isEmptyAppDeclaration,
@@ -58,6 +60,33 @@ describe("one App Release", () => {
         JSON.stringify({ format: "fungi-app-v1" }),
       ),
     ).toThrow();
+  });
+
+  it("refuses a name that hides or reorders text in a new App, and cleans a stored one", () => {
+    const declared = (displayName: string) => ({
+      ...emptyAppDeclaration,
+      displayName,
+    });
+    const refuses = (displayName: string) => () =>
+      Schema.decodeUnknownSync(appDeclarationSchema)(declared(displayName));
+    for (const [stored, shown] of [
+      ["Notes\u202eby Fungi", "Notes by Fungi"],
+      ["Notes\n\u0000Approve", "Notes Approve"],
+      ["\u2066Notes\u2069", "Notes"],
+      ["Notes\u2028", "Notes"],
+      ["\u200f", undefined],
+      // Nothing here hides other text, but nothing can be seen either.
+      ["\u200b \u2060\u00ad", undefined],
+    ] as const) {
+      expect(refuses(stored)).toThrow("text-direction");
+      const read = Schema.decodeUnknownSync(storedAppDeclarationSchema)(
+        declared(stored),
+      );
+      expect(read.displayName).toBe(stored);
+      expect(appDisplayName(read)).toBe(shown);
+    }
+    for (const plain of ["Café 茶 🍄", "دفتر", "Family 👨‍👩‍👧"])
+      expect(appDisplayName(refuses(plain)())).toBe(plain);
   });
 
   it("declares requests only from the closed vocabulary", () => {

@@ -1,3 +1,4 @@
+import { hasPlainName } from "./app-declaration.js";
 import { retainRequestAbandonment } from "./server-failure-facts.js";
 import type * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -570,6 +571,11 @@ function verifyReleaseArtifact(
             artifactPolicy,
             "publication",
           ).pipe(
+            // A name that could disguise the host's questions is not published.
+            Effect.filterOrFail(
+              ({ metadata }) => hasPlainName(metadata.declaration),
+              () => ({ kind: "invalid-snapshot" }) as const,
+            ),
             Effect.mapError(artifactSnapshotFailure),
             Effect.flatMap(({ metadata }) =>
               store.recordReleaseVerification === undefined

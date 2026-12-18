@@ -1,5 +1,23 @@
 # @fungi.computer/puffball
 
+## 0.26.0
+
+### Minor Changes
+
+- Changes since 0.25.3:
+
+  - fix(agar): an App copies in its own frame and proves the press behind a save
+  - fix(puffball): keep hidden and direction characters out of App names
+  - fix(apps): keep fork source private and recheck copy provenance
+  - fix(apps): validate fork privacy and release provenance
+  - feat(apps): fork installed apps through one source owner
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/gills@0.4.1
+  - @fungi.computer/watchdog@0.2.5
+
 ## 0.25.3
 
 ### Patch Changes

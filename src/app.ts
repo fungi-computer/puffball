@@ -125,6 +125,10 @@ export function createAppBuild(
 export {
   appCapabilityIdSchema,
   appDeclarationSchema,
+  appDisplayName,
+  plainLine,
+  storedAppDeclarationSchema,
+  hasPlainName,
   appDeclaredCommandSchema,
   appHandlerSchema,
   appRoleSchema,

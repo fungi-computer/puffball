@@ -49,6 +49,63 @@ describe("App Release artifact verification", () => {
     expect(readerCalls).toBe(0);
   });
 
+  it("does not publish a Release whose name hides or reorders text", async () => {
+    const appId = parseAppId("app_orchid");
+    const releaseId = parseReleaseId("rel_orchid7");
+    const manifest = new TextEncoder().encode(
+      JSON.stringify({
+        format: "fungi-app-v1",
+        ui: {
+          artifactRef: "artifact:orchid.ui-7",
+          digest,
+          version: "v1",
+          byteLength: html.length,
+          mediaType: "text/html; charset=utf-8",
+        },
+        declaration: {
+          capabilities: [],
+          handlers: [],
+          roles: [],
+          displayName: "Orchid\u202e",
+        },
+      }),
+    );
+    const root = parseArtifactRef("artifact:orchid.release-7");
+    const catalog = createAppReleaseCatalog({
+      artifactReader: {
+        read: ({ artifactRef, expectedDigest }) => {
+          const isRoot = artifactRef === root;
+          const bytes = isRoot ? manifest : new TextEncoder().encode(html);
+          return Promise.resolve({
+            kind: "verified",
+            digest: expectedDigest,
+            mediaType: isRoot
+              ? "application/vnd.fungi.app+json"
+              : "text/html; charset=utf-8",
+            bytes: { byteLength: bytes.byteLength, copy: () => bytes },
+            byteLength: bytes.byteLength,
+          });
+        },
+      },
+      store: createDeterministicMemoryAppReleaseStore(),
+    });
+    await catalog.createApp({ appId });
+    await catalog.createRelease({
+      releaseId,
+      appId,
+      artifact: {
+        artifactRef: root,
+        artifactDigest: parseSha256Digest(digest),
+        provenance: {
+          sourceRevision: parseSourceRevision(`git:${"b".repeat(40)}`),
+          sourceTreeDigest: parseSha256Digest(digest),
+          buildRecipeDigest: parseSha256Digest(digest),
+        },
+      },
+    });
+    await expect(catalog.verifyReleaseArtifact(releaseId)).rejects.toThrow();
+  });
+
   it("verifies a stored Release artifact as an owned immutable snapshot", async () => {
     const readerBacking = new TextEncoder().encode(html);
     const readerCalls: {

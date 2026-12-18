@@ -1,3 +1,4 @@
+import { appSourceSharingSchema } from "./publisher.js";
 import {
   retainRequestAbandonment,
   markStorageRequestAbandonment,
@@ -1073,7 +1074,7 @@ CREATE TABLE app_release_transition_obligation_enumeration (sequence INTEGER PRI
 CREATE TABLE app_release_transition_obligation_pages (sequence INTEGER NOT NULL REFERENCES app_release_transition_obligations(sequence), cursor TEXT, cursor_is_initial INTEGER NOT NULL CHECK(cursor_is_initial IN (0, 1)), cursor_key TEXT NOT NULL, next_cursor TEXT, complete INTEGER NOT NULL CHECK(complete IN (0, 1)), team_ids_json TEXT NOT NULL CHECK(json_valid(team_ids_json)), PRIMARY KEY(sequence, cursor_is_initial, cursor_key)) STRICT;
 CREATE TABLE app_release_transition_obligation_teams (sequence INTEGER NOT NULL REFERENCES app_release_transition_obligations(sequence), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), state TEXT NOT NULL CHECK(state IN ('pending', 'applied', 'no-op', 'expired')), PRIMARY KEY(sequence, team_id)) STRICT;
 CREATE INDEX app_release_transition_obligation_teams_pending_idx ON app_release_transition_obligation_teams(sequence, state, team_id);
-CREATE TABLE app_release_team_publishers (app_id TEXT PRIMARY KEY REFERENCES app_release_apps(app_id), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), source_provider TEXT NOT NULL CHECK(source_provider IN ('artifacts','github','captured-output')), source_repository TEXT CHECK(length(source_repository) BETWEEN 1 AND 1024), source_branch TEXT CHECK(source_branch = 'main'), template_app_id TEXT, template_seed_revision TEXT, CHECK((template_app_id IS NULL) = (template_seed_revision IS NULL)), CHECK((source_provider='captured-output' AND source_repository IS NULL AND source_branch IS NULL AND template_app_id IS NULL) OR (source_provider<>'captured-output' AND source_repository IS NOT NULL AND source_branch IS NOT NULL))) STRICT;
+CREATE TABLE app_release_team_publishers (app_id TEXT PRIMARY KEY REFERENCES app_release_apps(app_id), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), source_provider TEXT NOT NULL CHECK(source_provider IN ('artifacts','github','captured-output')), source_repository TEXT CHECK(length(source_repository) BETWEEN 1 AND 1024), source_branch TEXT CHECK(source_branch = 'main'), template_app_id TEXT, template_seed_revision TEXT, fork_metadata TEXT CHECK(fork_metadata IS NULL OR json_valid(fork_metadata)), CHECK((template_app_id IS NULL) = (template_seed_revision IS NULL)), CHECK((source_provider='captured-output' AND source_repository IS NULL AND source_branch IS NULL AND template_app_id IS NULL) OR (source_provider<>'captured-output' AND source_repository IS NOT NULL AND source_branch IS NOT NULL))) STRICT;
 CREATE INDEX app_release_team_publishers_team_idx ON app_release_team_publishers(team_id, app_id);
 CREATE TABLE app_release_release_verification_metadata (release_id TEXT PRIMARY KEY REFERENCES app_release_release_verifications(release_id), artifact_digest TEXT NOT NULL, description_json TEXT NOT NULL CHECK(json_valid(description_json))) STRICT;
 CREATE TABLE publisher_template_seed_receipts (template_repository TEXT NOT NULL, seed_revision TEXT NOT NULL, platform_app_id TEXT NOT NULL, source_revision TEXT NOT NULL, source_tree_digest TEXT NOT NULL, recipe_json TEXT CHECK(recipe_json IS NULL OR json_valid(recipe_json)), build_recipe_digest TEXT CHECK(build_recipe_digest IS NULL OR (length(build_recipe_digest) = 71 AND substr(build_recipe_digest, 1, 7) = 'sha256:' AND substr(build_recipe_digest, 8) NOT GLOB '*[^0-9a-f]*')), CHECK((recipe_json IS NULL) = (build_recipe_digest IS NULL)), PRIMARY KEY (template_repository, seed_revision)) STRICT;
@@ -1101,7 +1102,7 @@ CREATE TRIGGER app_release_site_publications_append_only BEFORE DELETE ON app_re
 CREATE TRIGGER app_release_transitions_write_once BEFORE UPDATE ON app_release_transitions BEGIN SELECT RAISE(ABORT, 'App Release transitions are write-once'); END;
 CREATE TRIGGER app_release_transition_obligation_enumeration_after_insert AFTER INSERT ON app_release_transition_obligations BEGIN INSERT OR IGNORE INTO app_release_transition_obligation_enumeration(sequence) VALUES (NEW.sequence); END;
 CREATE TRIGGER app_release_transition_obligation_after_insert AFTER INSERT ON app_release_transitions WHEN NEW.operation_kind = 'revocation' BEGIN INSERT INTO app_release_transition_obligations (sequence, transition_id, operation_kind, idempotency_key, release_id, public_surface_id, state) VALUES (NEW.sequence, NEW.transition_id, NEW.operation_kind, NEW.idempotency_key, NEW.release_id, NEW.public_surface_id, 'pending'); END;
-CREATE TRIGGER app_release_team_publishers_write_once BEFORE UPDATE ON app_release_team_publishers BEGIN SELECT RAISE(ABORT, 'App publisher registrations are write-once'); END;
+CREATE TRIGGER app_release_team_publishers_write_once BEFORE UPDATE ON app_release_team_publishers WHEN OLD.app_id IS NOT NEW.app_id OR OLD.team_id IS NOT NEW.team_id OR OLD.source_provider IS NOT NEW.source_provider OR OLD.source_repository IS NOT NEW.source_repository OR OLD.source_branch IS NOT NEW.source_branch OR OLD.template_app_id IS NOT NEW.template_app_id OR OLD.template_seed_revision IS NOT NEW.template_seed_revision OR json_extract(OLD.fork_metadata,'$.forkedFrom') IS NOT json_extract(NEW.fork_metadata,'$.forkedFrom') BEGIN SELECT RAISE(ABORT, 'App publisher identities and fork provenance are write-once'); END;
 CREATE TRIGGER app_release_verification_metadata_write_once BEFORE UPDATE ON app_release_release_verification_metadata BEGIN SELECT RAISE(ABORT, 'App Release verification metadata is write-once'); END;
 CREATE TRIGGER app_release_team_publishers_template_seed_pair BEFORE INSERT ON app_release_team_publishers WHEN (NEW.template_app_id IS NULL) != (NEW.template_seed_revision IS NULL) BEGIN SELECT RAISE(ABORT, 'App publisher template seed pointer is incomplete'); END;
 CREATE TRIGGER app_release_team_publishers_artifacts_seed_required BEFORE INSERT ON app_release_team_publishers WHEN NEW.source_provider = 'artifacts' AND NEW.template_app_id IS NULL BEGIN SELECT RAISE(ABORT, 'Artifacts App publisher requires verified template seed provenance'); END;
@@ -1142,12 +1143,22 @@ const teamAppPublisherRowSchema = Schema.Struct({
   source_branch: Schema.NullOr(Schema.Literal("main")),
   template_app_id: Schema.NullOr(appIdSchema),
   template_seed_revision: Schema.NullOr(sourceRevisionSchema),
+  fork_metadata: Schema.NullOr(Schema.String),
 });
 
 function registrationFromRow(
   value: Schema.Schema.Type<typeof teamAppPublisherRowSchema>,
 ): TeamAppPublisherRegistration {
   const registration = {
+    ...Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          sourceSharing:
+            teamAppPublisherRegistrationSchema.fields.sourceSharing,
+          forkedFrom: teamAppPublisherRegistrationSchema.fields.forkedFrom,
+        }),
+      ),
+    )(value.fork_metadata ?? "{}"),
     appId: value.app_id,
     teamId: value.team_id,
     source:
@@ -1180,7 +1191,7 @@ export function createD1TeamAppPublisherRegistry(
     const row = await database
       .prepare(
         `SELECT app_id, team_id, source_provider, source_repository, source_branch,
-                template_app_id, template_seed_revision
+                template_app_id, template_seed_revision, fork_metadata
          FROM app_release_team_publishers WHERE app_id = ?`,
       )
       .bind(appId)
@@ -1210,8 +1221,8 @@ export function createD1TeamAppPublisherRegistry(
           .prepare(
             `INSERT INTO app_release_team_publishers
                (app_id, team_id, source_provider, source_repository, source_branch,
-                template_app_id, template_seed_revision)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+                template_app_id, template_seed_revision, fork_metadata)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (app_id) DO NOTHING
              RETURNING app_id`,
           )
@@ -1227,6 +1238,10 @@ export function createD1TeamAppPublisherRegistry(
               : registration.source.branch,
             registration.templateSeed?.appId ?? null,
             registration.templateSeed?.revision ?? null,
+            JSON.stringify({
+              sourceSharing: registration.sourceSharing,
+              forkedFrom: registration.forkedFrom,
+            }),
           ),
       ]);
       if (appResult === undefined || publisherResult === undefined)
@@ -1246,12 +1261,26 @@ export function createD1TeamAppPublisherRegistry(
         current.registration.templateSeed?.appId ===
           registration.templateSeed?.appId &&
         current.registration.templateSeed?.revision ===
-          registration.templateSeed?.revision;
+          registration.templateSeed?.revision &&
+        JSON.stringify(current.registration.forkedFrom) ===
+          JSON.stringify(registration.forkedFrom);
       if (!matches) return { kind: "conflict" } as const;
       return {
         kind: publisherResult.results.length === 0 ? "existing" : "created",
         registration: current.registration,
       } as const;
+    },
+    setSourceSharing: async (appId, teamId, sharing) => {
+      const parsed = Schema.decodeUnknownSync(appSourceSharingSchema, {
+        onExcessProperty: "error",
+      })(sharing);
+      const changed = await database
+        .prepare(
+          "UPDATE app_release_team_publishers SET fork_metadata=json_set(coalesce(fork_metadata,'{}'),'$.sourceSharing',json(?)) WHERE app_id=? AND team_id=? RETURNING app_id",
+        )
+        .bind(JSON.stringify(parsed), appId, teamId)
+        .all();
+      return changed.results.length === 0 ? "denied" : "updated";
     },
     authorize: async (appId, teamId) => {
       const current = await read(appId);
