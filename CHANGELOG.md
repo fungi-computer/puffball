@@ -1,5 +1,12 @@
 # @fungi.computer/puffball
 
+## 0.26.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.2.6
+
 ## 0.26.0
 
 ### Minor Changes
