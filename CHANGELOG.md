@@ -1,5 +1,17 @@
 # @fungi.computer/puffball
 
+## 0.26.10
+
+### Patch Changes
+
+- Republish current source after an earlier publication advanced npm beyond the
+  source version.
+- Changes since 0.26.8:
+
+  - fix(puffball): keep the member lane builder internal and list it in the
+    package manifest
+  - fix(puffball): refuse background lanes by member id, not lane text
+
 ## 0.26.8
 
 ### Patch Changes

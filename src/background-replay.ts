@@ -1,3 +1,4 @@
+import { memberLane } from "./internal/member-lane.js";
 import * as z from "zod";
 import * as Schema from "effect/Schema";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -127,11 +128,20 @@ export async function admitClaimedOrigin(
   }
 }
 
+export { memberLane };
+
+/** The shape of a member lane as a persisted queue key; it names no member by itself. */
+export const memberLaneSchema = z
+  .string()
+  .startsWith("member:")
+  .min(8)
+  .refine((value) => Schema.is(WatchdogQueuedJobSchema.fields.lane)(value));
+
 /** A queue lane is an actor identity, never a credential or grant. */
 export function actorLane(actor: HostActor): string {
   switch (actor.kind) {
     case "member":
-      return `member:${actor.memberId}`;
+      return memberLane(actor.memberId);
     case "agent":
       return `agent:${actor.agentId}`;
     case "team-key":
@@ -229,11 +239,13 @@ export const backgroundRefusalCodeSchema = z.enum([
 ]);
 /** Cleanup payload for one refused member lane; contains no actor or authority. */
 export const backgroundSyncRefusalSchema = z.strictObject({
-  lane: z
+  /** The refused member; its queue lane is `memberLane(memberId)`. */
+  memberId: z
     .string()
-    .startsWith("member:")
-    .min(8)
-    .refine((value) => Schema.is(WatchdogQueuedJobSchema.fields.lane)(value)),
+    .min(1)
+    .refine((value) =>
+      Schema.is(WatchdogQueuedJobSchema.fields.lane)(memberLane(value)),
+    ),
   code: backgroundRefusalCodeSchema,
 });
 /** One available App's member-lane cleanup, delivered with zero binding grants. */

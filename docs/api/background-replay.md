@@ -193,6 +193,17 @@ The closed result of checking a claimed job's origin in a fresh replay frame.
 
 ---
 
+### memberLaneSchema
+
+```ts
+const memberLaneSchema: ZodString;
+```
+
+The shape of a member lane as a persisted queue key; it names no member by
+itself.
+
+---
+
 ### backgroundWakeSchema
 
 ```ts
@@ -247,7 +258,7 @@ The App can settle a refused lane without receiving any binding authority.
 ```ts
 const backgroundSyncRefusalSchema: ZodObject<
   {
-    lane: ZodString;
+    memberId: ZodString;
     code: ZodEnum<{
       access_changed: "access_changed";
       installation_unavailable: "installation_unavailable";
@@ -526,6 +537,26 @@ Resolve then re-admit. Observed revisions are evidence, never equality pins.
 #### Returns
 
 `Promise`\<[`BackgroundReplayDecision`](#backgroundreplaydecision)\>
+
+---
+
+### memberLane()
+
+```ts
+function memberLane(memberId): string;
+```
+
+The queue lane of one member's background work; the only place it is built.
+
+#### Parameters
+
+| Parameter  | Type     |
+| ---------- | -------- |
+| `memberId` | `string` |
+
+#### Returns
+
+`string`
 
 ## References
 

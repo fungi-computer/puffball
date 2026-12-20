@@ -1,6 +1,7 @@
 import { teamRoleSchema } from "@fungi.computer/cairn/team-role";
 export { backgroundSyncAllowed } from "./internal/background-sync.js";
 import * as z from "zod/mini";
+import { memberLane } from "./internal/member-lane.js";
 
 /** Reserved JavaScript, RPC and lifecycle names are never App method names. */
 export const appApiReservedMethodNames = Object.freeze({
@@ -163,7 +164,7 @@ function validateCaller(context: AppMethodCallContext): AppMethodCallContext {
     context.backgroundLane !== undefined &&
     (context.actor.kind !== "member" ||
       context.workflow !== undefined ||
-      context.backgroundLane !== `member:${context.actor.memberId}`)
+      context.backgroundLane !== memberLane(context.actor.memberId))
   )
     throw new Error("Background lane must name an ordinary member");
   return context;

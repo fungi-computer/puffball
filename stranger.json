@@ -66,6 +66,8 @@
     "package/dist/internal/failure.js",
     "package/dist/internal/immutable-release-material.d.ts",
     "package/dist/internal/immutable-release-material.js",
+    "package/dist/internal/member-lane.d.ts",
+    "package/dist/internal/member-lane.js",
     "package/dist/internal/promise-app-release-store-adapter.d.ts",
     "package/dist/internal/promise-app-release-store-adapter.js",
     "package/dist/internal/promise-artifact-reader-adapter.d.ts",
