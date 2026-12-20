@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.26.6",
+  "version": "0.26.7",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -127,12 +127,12 @@
     "demo:a1.2:self-check": "node --import tsx examples/a1-2-public-website.ts --self-check"
   },
   "dependencies": {
-    "@fungi.computer/cairn": "0.1.1",
+    "@fungi.computer/cairn": "0.1.2",
     "effect": "4.0.2",
-    "@fungi.computer/cloudflare-worker-bundler": "0.2.3-fungi.1",
+    "@fungi.computer/cloudflare-worker-bundler": "0.2.3-fungi.2",
     "zod": "4.4.3",
-    "@fungi.computer/watchdog": "0.4.1",
-    "@fungi.computer/gills": "0.4.1"
+    "@fungi.computer/watchdog": "0.4.2",
+    "@fungi.computer/gills": "0.4.2"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.6.1",

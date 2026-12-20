@@ -1,5 +1,20 @@
 # @fungi.computer/puffball
 
+## 0.26.7
+
+### Patch Changes
+
+- Changes since 0.26.6:
+
+  - fix(tooling): pack each package once for every stranger proof
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/cairn@0.1.2
+  - @fungi.computer/gills@0.4.2
+  - @fungi.computer/watchdog@0.4.2
+
 ## 0.26.6
 
 ### Patch Changes
