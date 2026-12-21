@@ -1,3 +1,4 @@
+import { routeNotSafetyHeldSql } from "./internal/public-route-sql.js";
 import * as Schema from "effect/Schema";
 import type { AppReleaseD1Database } from "./cloudflare.js";
 import {
@@ -54,6 +55,13 @@ const columns = `buyer_team_id AS buyerTeamId,installation_id AS installationId,
   stable_route AS stableRoute,acquisition_version AS acquisitionVersion,
   acquisition_decision_id AS acquisitionDecisionId,selection_sequence AS selectionSequence`;
 
+const retainedReleaseSql = `EXISTS (SELECT 1 FROM app_release_releases r
+          JOIN app_release_release_verifications v ON v.release_id=r.release_id
+          WHERE r.release_id=b.release_id AND r.app_id=b.app_id
+            AND r.artifact_digest=b.artifact_digest AND v.artifact_digest=b.artifact_digest)
+        AND NOT EXISTS (SELECT 1 FROM app_release_transitions t
+          WHERE t.release_id=b.release_id AND t.operation_kind='revocation')`;
+
 /** Team admission owns the positive acquisition check before recording an install's retained basis. */
 export function createD1BuyerReferences(database: AppReleaseD1Database) {
   const read = async (input: {
@@ -82,12 +90,7 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
       .prepare(
         `SELECT ${columns} FROM app_release_buyer_references b
       WHERE buyer_team_id=? AND installation_id=? AND release_id=?
-        AND EXISTS (SELECT 1 FROM app_release_releases r
-          JOIN app_release_release_verifications v ON v.release_id=r.release_id
-          WHERE r.release_id=b.release_id AND r.app_id=b.app_id
-            AND r.artifact_digest=b.artifact_digest AND v.artifact_digest=b.artifact_digest)
-        AND NOT EXISTS (SELECT 1 FROM app_release_transitions t
-          WHERE t.release_id=b.release_id AND t.operation_kind='revocation')`,
+        AND ${retainedReleaseSql}`,
       )
       .bind(input.buyerTeamId, input.installationId, input.releaseId)
       .first();
@@ -113,7 +116,7 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
         WHERE c.state='held' AND c.public_surface_id=? AND c.stable_route=? AND s.app_id=?
           AND r.release_id=? AND r.artifact_digest=? AND t.sequence=? AND t.operation_kind IN ('promotion','rollback')
           AND NOT EXISTS (SELECT 1 FROM app_release_surface_retirements x WHERE x.public_surface_id=c.public_surface_id)
-          AND NOT EXISTS (SELECT 1 FROM app_release_safety_takedowns a WHERE a.app_id=s.app_id AND a.stable_route=s.stable_route)
+          AND ${routeNotSafetyHeldSql("s.app_id", "s.stable_route")}
           AND NOT EXISTS (SELECT 1 FROM app_release_transitions revoked WHERE revoked.release_id=r.release_id AND revoked.operation_kind='revocation')
       ) ON CONFLICT(buyer_team_id,installation_id,release_id) DO UPDATE SET
         acquisition_version=MAX(acquisition_version,excluded.acquisition_version),
@@ -154,20 +157,21 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
       saved.selectionSequence >= input.selectionSequence
     );
   };
-  /** Formerly public immutable bytes remain deliverable while a buyer holds this exact publication. */
+  /** Buyer custody can retain anonymous delivery after unlisting, but never through a safety hold. */
   const readPublication = async (stableRoute: string, releaseId: string) => {
     const row = await database
       .prepare(
-        `SELECT ${columns} FROM app_release_buyer_references
-      WHERE stable_route=? AND release_id=? ORDER BY buyer_team_id,installation_id LIMIT 1`,
+        `SELECT ${columns} FROM app_release_buyer_references b
+      WHERE stable_route=? AND release_id=?
+        AND ${retainedReleaseSql}
+        AND ${routeNotSafetyHeldSql("b.app_id", "b.stable_route")}
+      ORDER BY buyer_team_id,installation_id LIMIT 1`,
       )
       .bind(stableRoute, releaseId)
       .first();
-    if (row === null) return null;
-    const reference = Schema.decodeUnknownSync(buyerReleaseReferenceSchema)(
-      row,
-    );
-    return readRetained(reference);
+    return row === null
+      ? null
+      : Schema.decodeUnknownSync(buyerReleaseReferenceSchema)(row);
   };
   /** Freeze following installs at their last admitted publication when that Surface loses custody. */
   const readFrozenInstallation = async (

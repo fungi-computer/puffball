@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.26.11
+
+### Patch Changes
+
+- Changes since 0.26.10:
+
+  - fix(puffball): enforce safety holds on public asset delivery
+
 ## 0.26.10
 
 ### Patch Changes

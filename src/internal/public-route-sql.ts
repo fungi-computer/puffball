@@ -4,6 +4,15 @@ export function routeKeySql(column: string): string {
   return `replace(replace(replace(replace(replace(replace(replace(${slug},'-',''),'_',''),'1','i'),'l','i'),'0','o'),'5','s'),'3','e')`;
 }
 
+/** Trusted column expressions only: a safety hold blocks anonymous publication. */
+export function routeNotSafetyHeldSql(
+  appIdColumn: string,
+  routeColumn: string,
+): string {
+  return `NOT EXISTS (SELECT 1 FROM app_release_safety_takedowns a
+  WHERE a.app_id=${appIdColumn} AND a.stable_route=${routeColumn})`;
+}
+
 /** Immutable Surface metadata and database-enforced policy comparison key. */
 export const publicSurfaceTableSql = `
 CREATE TABLE app_release_public_surfaces (
@@ -30,8 +39,7 @@ CREATE TABLE app_release_public_surfaces (
 
 /** Shared by the Surface insertion and the transition trigger's eligibility view. */
 const surfaceEligibilitySql = `
-NOT EXISTS (SELECT 1 FROM app_release_safety_takedowns a
-  WHERE a.app_id=s.app_id AND a.stable_route=s.stable_route)
+${routeNotSafetyHeldSql("s.app_id", "s.stable_route")}
 AND
 NOT EXISTS (
   SELECT 1 FROM app_release_surface_retirements x

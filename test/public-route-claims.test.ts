@@ -627,6 +627,25 @@ it("binds a safety takedown to its reason and target and audits only completed r
   const { createD1SafetyTakedowns } = await import("../src/safety-takedown.js");
   await store.persistTransition?.(request, receipt);
   const safety = createD1SafetyTakedowns(database);
+  const { createD1BuyerReferences } =
+    await import("../src/buyer-references.js");
+  const buyers = createD1BuyerReferences(database);
+  const reference = {
+    buyerTeamId: "first-buyer",
+    installationId: "first-install",
+    appId: definition.appId,
+    releaseId: request.releaseId,
+    artifactDigest: parseSha256Digest(`sha256:${"a".repeat(64)}`),
+    publicSurfaceId: definition.publicSurfaceId,
+    stableRoute: definition.stableRoute,
+    acquisitionVersion: 1,
+    acquisitionDecisionId: "first",
+    selectionSequence: 1,
+  };
+  expect(await buyers.retain(reference)).toBe(true);
+  expect(
+    await buyers.readPublication(definition.stableRoute, request.releaseId),
+  ).not.toBeNull();
   const command = {
     operationId: "safety-a",
     operatorId: "operator-a",
@@ -638,6 +657,10 @@ it("binds a safety takedown to its reason and target and audits only completed r
     kind: "recorded",
     releaseIds: [request.releaseId],
   });
+  expect(
+    await buyers.readPublication(definition.stableRoute, request.releaseId),
+  ).toBeNull();
+  expect(await buyers.readRetained(reference)).not.toBeNull();
   const republish = {
     ...request,
     idempotencyKey: parseIdempotencyKey("idem_safety-republish"),
@@ -650,20 +673,12 @@ it("binds a safety takedown to its reason and target and audits only completed r
       ),
     }),
   ).toMatchObject({ kind: "success", value: { kind: "lifecycle-conflict" } });
-  const { createD1BuyerReferences } =
-    await import("../src/buyer-references.js");
   expect(
-    await createD1BuyerReferences(database).retain({
+    await buyers.retain({
+      ...reference,
       buyerTeamId: "late-buyer",
       installationId: "late-install",
-      appId: definition.appId,
-      releaseId: request.releaseId,
-      artifactDigest: parseSha256Digest(`sha256:${"a".repeat(64)}`),
-      publicSurfaceId: definition.publicSurfaceId,
-      stableRoute: definition.stableRoute,
-      acquisitionVersion: 1,
       acquisitionDecisionId: "late",
-      selectionSequence: 1,
     }),
   ).toBe(false);
   expect(

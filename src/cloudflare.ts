@@ -23,6 +23,7 @@ import {
   publicRouteSchemaSql,
   platformOwnerReplaySchemaSql,
   insertPublicSurfaceSql,
+  routeNotSafetyHeldSql,
 } from "./internal/public-route-sql.js";
 import { publicRouteKey, publicRoutePolicy } from "./public-route-policy.js";
 import { safetyTakedownSchemaSql } from "./safety-takedown.js";
@@ -2366,6 +2367,7 @@ function publicWebsiteAuthorityStatement(
          JOIN app_release_public_surfaces s ON s.public_surface_id=c.public_surface_id
          WHERE c.route_key = ? AND c.stable_route = ? AND c.state='held'
            AND s.site_name IS NULL
+           AND ${routeNotSafetyHeldSql("s.app_id", "s.stable_route")}
            AND NOT EXISTS (SELECT 1 FROM app_release_surface_retirements x WHERE x.public_surface_id=s.public_surface_id)
          LIMIT 2
        ), selected_transitions AS (
