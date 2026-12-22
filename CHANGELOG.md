@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.26.12
+
+### Patch Changes
+
+- Changes since 0.26.11:
+
+  - fix(puffball): erase boot rows before app releases
+
 ## 0.26.11
 
 ### Patch Changes

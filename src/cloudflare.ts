@@ -693,8 +693,9 @@ export function createTeamAppReleaseErasure(
         if (users.some(({ app_id }) => !appIds.includes(app_id)))
           throw new Error("Artifacts repository is shared with another Team");
         const children = await rows(
-          "SELECT repository_name AS app_id FROM publisher_artifacts_repositories WHERE parent_repository=?",
+          "SELECT repository_name AS app_id FROM publisher_artifacts_repositories WHERE parent_repository=? UNION SELECT repository_name AS app_id FROM publisher_artifacts_repositories_pending WHERE parent_repository=?",
           erasureAppRow,
+          repository,
           repository,
         );
         if (children.length)
@@ -852,6 +853,9 @@ export function createTeamAppReleaseErasure(
               appId,
             ),
             ...[
+              "app_release_boot_results",
+              "app_release_boot_run_claims",
+              "app_release_boot_capabilities",
               "app_release_release_verification_metadata",
               "app_release_release_verification_formats",
               "app_release_release_verifications",
