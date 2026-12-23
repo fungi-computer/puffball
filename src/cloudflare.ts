@@ -483,7 +483,30 @@ export type ErasureBucket = AppReleaseR2Bucket & {
   delete(key: string): Promise<void>;
 };
 
+function erasureRefusalMessage(reason: AppReleaseErasureRefusal["reason"]) {
+  if (reason === "repository_shared")
+    return "Artifacts repository is shared with another Team. An operator must resolve custody before erasure.";
+  if (reason === "unowned_fork")
+    return "Artifacts repository has descendant forks outside this Team's plan. An operator must resolve unfinished requests; another Team's fork stays protected. Keep the Team suspended.";
+  return "An operator must resolve this unregistered App fork before erasure. A member retry requires explicitly resuming the Team, completing the retry, then suspending it again.";
+}
+
+/** A safe operator-facing hold; no provider response or recovery secret is included. */
+export class AppReleaseErasureRefusal extends Error {
+  constructor(
+    readonly reason: "repository_shared" | "unowned_fork" | "unfinished_fork",
+  ) {
+    super(erasureRefusalMessage(reason));
+    this.name = "AppReleaseErasureRefusal";
+  }
+}
+const erasureForkSchema = Schema.Struct({
+  appId: appIdSchema,
+  repository: Schema.NonEmptyString.check(Schema.isMaxLength(1024)),
+});
+
 const erasureAppRow = Schema.Struct({ app_id: Schema.String });
+const erasureRepositoryRow = Schema.Struct({ repository_name: Schema.String });
 const erasurePublisherRow = Schema.Struct({
   app_id: Schema.String,
   source_provider: Schema.Literals(["artifacts", "github", "captured-output"]),
@@ -507,6 +530,12 @@ export function createTeamAppReleaseErasure(
   bucket: ErasureBucket,
   assetPolicy?: AssetBuildPolicy,
   now: () => number = Date.now,
+  /** Trusted Team request inventory, never identities supplied by an erasure manifest. */
+  forkRequests: (
+    teamId: string,
+  ) => Promise<
+    readonly Readonly<{ appId: string; repository: string }>[]
+  > = () => Promise.resolve([]),
 ) {
   const rows = async <A>(
     sql: string,
@@ -521,6 +550,74 @@ export function createTeamAppReleaseErasure(
     return result.results.map((row) =>
       Schema.decodeUnknownSync(schema)(row, { onExcessProperty: "error" }),
     );
+  };
+  // The host reads these identities from the Team's private request owner,
+  // never from the erasure manifest. Recovery tokens stay in D1.
+  const forks = async (teamId: string) =>
+    Schema.decodeUnknownSync(
+      Schema.Array(erasureForkSchema).check(Schema.isMaxLength(10000)),
+      { onExcessProperty: "error" },
+    )(await forkRequests(teamId));
+  const forkRows = (repository: string) =>
+    rows(
+      "SELECT repository_name FROM publisher_artifacts_repositories WHERE repository_name=? UNION SELECT repository_name FROM publisher_artifacts_repositories_pending WHERE repository_name=?",
+      erasureRepositoryRow,
+      repository,
+      repository,
+    );
+  const inspectForks = async (teamId: string) => {
+    const requestedForks = await forks(teamId);
+    const unfinishedForks = [];
+    for (const fork of requestedForks) {
+      const owners = await rows(
+        "SELECT app_id,team_id,source_provider,source_repository FROM app_release_team_publishers WHERE app_id=? OR (source_provider='artifacts' AND source_repository=?)",
+        erasurePublisherRow.mapFields((fields) => ({
+          ...fields,
+          team_id: Schema.String,
+        })),
+        fork.appId,
+        fork.repository,
+      );
+      if (
+        owners.some(
+          (owner) =>
+            owner.team_id !== teamId ||
+            owner.app_id !== fork.appId ||
+            owner.source_provider !== "artifacts" ||
+            owner.source_repository !== fork.repository,
+        )
+      )
+        throw new AppReleaseErasureRefusal("repository_shared");
+      if (owners.length === 0) {
+        if (
+          (
+            await rows(
+              "SELECT repository_name FROM publisher_artifacts_repositories WHERE repository_name=?",
+              erasureRepositoryRow,
+              fork.repository,
+            )
+          ).length
+        )
+          throw new AppReleaseErasureRefusal("unfinished_fork");
+        unfinishedForks.push(fork);
+      }
+    }
+    return { requestedForks, unfinishedForks };
+  };
+  const eraseForks = async (teamId: string) => {
+    const { unfinishedForks } = await inspectForks(teamId);
+    for (const fork of unfinishedForks) {
+      // Activation copies from the pending row. Removing it also makes a late
+      // activation fail. If activation or registration won, refuse instead.
+      const removed = await database
+        .prepare(
+          "DELETE FROM publisher_artifacts_repositories_pending WHERE repository_name=? AND NOT EXISTS (SELECT 1 FROM app_release_team_publishers WHERE app_id=? OR (source_provider='artifacts' AND source_repository=?)) AND NOT EXISTS (SELECT 1 FROM publisher_artifacts_repositories WHERE repository_name=?)",
+        )
+        .bind(fork.repository, fork.appId, fork.repository, fork.repository)
+        .run();
+      if (!removed.success || (await forkRows(fork.repository)).length)
+        throw new AppReleaseErasureRefusal("unfinished_fork");
+    }
   };
   const catalogReferences = async (retainedForSeller: string | null = null) => {
     const releases = await rows(
@@ -628,6 +725,12 @@ export function createTeamAppReleaseErasure(
       }
       return plan;
     },
+    /** Refuse unsafe fork custody before any Team or child storage is erased. */
+    async preflightForks(teamId: string): Promise<void> {
+      await inspectForks(teamId);
+    },
+    /** Clear unregistered pending copies and verify absence while the Team still owns its request list. */
+    eraseForks,
     /** Inventory Team catalog rows, exclusive objects, and source repositories. */
     async preflight(teamId: string) {
       const scope = await rows(
@@ -636,11 +739,34 @@ export function createTeamAppReleaseErasure(
       );
       if (scope.length !== 0)
         throw new Error("App Release erasure scope is not empty");
+      // Keep every delete inside its existing App scope; erase descendants first
+      // because both repository tables retain parent foreign keys.
       const apps = await rows(
-        "SELECT app_id,source_provider,source_repository FROM app_release_team_publishers WHERE team_id=? ORDER BY app_id",
+        `WITH RECURSIVE owned(repository_name) AS (
+           SELECT source_repository FROM app_release_team_publishers
+           WHERE team_id=? AND source_provider='artifacts'
+         ), edges(repository_name,parent_repository) AS (
+           SELECT repository_name,parent_repository FROM publisher_artifacts_repositories
+           WHERE repository_name IN owned
+           UNION
+           SELECT repository_name,parent_repository FROM publisher_artifacts_repositories_pending
+           WHERE repository_name IN owned
+         ), ranks(repository_name,depth) AS (
+           SELECT repository_name,0 FROM edges
+           WHERE parent_repository IS NULL OR parent_repository NOT IN (SELECT repository_name FROM edges)
+           UNION ALL
+           SELECT child.repository_name,parent.depth+1 FROM edges child
+           JOIN ranks parent ON child.parent_repository=parent.repository_name
+         )
+         SELECT publisher.app_id,publisher.source_provider,publisher.source_repository
+         FROM app_release_team_publishers publisher
+         LEFT JOIN ranks ON ranks.repository_name=publisher.source_repository
+         WHERE publisher.team_id=? ORDER BY COALESCE(ranks.depth,0) DESC,publisher.app_id`,
         erasurePublisherRow,
         teamId,
+        teamId,
       );
+      const { requestedForks, unfinishedForks } = await inspectForks(teamId);
       const references = await catalogReferences();
       const retainedReferences = await catalogReferences(teamId);
       const pending = await jobs(teamId);
@@ -657,7 +783,7 @@ export function createTeamAppReleaseErasure(
               .filter(
                 ([key, owners]) =>
                   owners.has(appId) &&
-                  owners.size === 1 &&
+                  [...owners].every((owner) => appIds.includes(owner)) &&
                   !retainedReferences.has(key),
               )
               .map(([key]) => key)
@@ -679,33 +805,41 @@ export function createTeamAppReleaseErasure(
               ? [app.source_repository]
               : [],
           ),
+          ...requestedForks.map((fork) => fork.repository),
           ...pending.flatMap((job) =>
             job.repository_name === null ? [] : [job.repository_name],
           ),
         ]),
       ].sort();
+      const repositoryScope = new Set(repositories);
       for (const repository of repositories) {
         const users = await rows(
-          "SELECT app_id FROM app_release_team_publishers WHERE source_provider='artifacts' AND source_repository=?",
+          "SELECT app_id FROM app_release_team_publishers WHERE source_provider='artifacts' AND source_repository=? AND team_id<>?",
           erasureAppRow,
           repository,
+          teamId,
         );
-        if (users.some(({ app_id }) => !appIds.includes(app_id)))
-          throw new Error("Artifacts repository is shared with another Team");
+        if (users.length)
+          throw new AppReleaseErasureRefusal("repository_shared");
         const children = await rows(
-          "SELECT repository_name AS app_id FROM publisher_artifacts_repositories WHERE parent_repository=? UNION SELECT repository_name AS app_id FROM publisher_artifacts_repositories_pending WHERE parent_repository=?",
-          erasureAppRow,
+          "SELECT repository_name FROM publisher_artifacts_repositories WHERE parent_repository=? UNION SELECT repository_name FROM publisher_artifacts_repositories_pending WHERE parent_repository=?",
+          erasureRepositoryRow,
           repository,
           repository,
         );
-        if (children.length)
-          throw new Error("Artifacts repository has descendant forks");
+        if (
+          children.some(
+            ({ repository_name }) => !repositoryScope.has(repository_name),
+          )
+        )
+          throw new AppReleaseErasureRefusal("unowned_fork");
       }
-      return { teamId, apps: planned, repositories };
+      return { teamId, apps: planned, repositories, unfinishedForks };
     },
     /** Remove one Team's catalog and exclusive objects, resuming pending jobs. */
     async erase(teamId: string) {
       const plan = await this.preflight(teamId);
+      await eraseForks(teamId);
       const teamErasureId = appErasureIdCodec.generate();
       const obligationCleanup = await database.batch([
         database
@@ -932,12 +1066,16 @@ export function createTeamAppReleaseErasure(
       }
       return { apps: plan.apps.length };
     },
-    /** Verify the named Apps, pending jobs, obligations and exclusive objects. */
+    /** Verify named Apps, pending jobs and fork recovery state, obligations and Team-owned objects. */
     async readback(
       teamId: string,
       appIds: readonly string[],
       keys: readonly string[],
     ) {
+      const remainingForks = [];
+      for (const fork of await forks(teamId))
+        if ((await forkRows(fork.repository)).length)
+          remainingForks.push(fork.appId);
       const remaining = await rows(
         "SELECT app_id FROM app_release_team_publishers WHERE team_id=?",
         erasureAppRow,
@@ -1012,6 +1150,7 @@ export function createTeamAppReleaseErasure(
       const personalClear =
         remaining.length === 0 &&
         pending.length === 0 &&
+        remainingForks.length === 0 &&
         obligationTeams.length === 0 &&
         obligationPages.length === 0 &&
         buyerReferences.length === 0 &&
@@ -1024,7 +1163,12 @@ export function createTeamAppReleaseErasure(
         personalClear,
         retainedArtifacts: retained,
         remaining: remaining.map(({ app_id }) => app_id),
-        pending: pending.map(({ app_id }) => app_id),
+        pending: [
+          ...new Set([
+            ...pending.map(({ app_id }) => app_id),
+            ...remainingForks,
+          ]),
+        ],
         obligationTeams: obligationTeams.map(({ app_id }) => app_id),
         obligationPages: obligationPages.map(({ app_id }) => app_id),
         objects,

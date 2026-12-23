@@ -1,5 +1,15 @@
 # @fungi.computer/puffball
 
+## 0.26.13
+
+### Patch Changes
+
+- Changes since 0.26.12:
+
+  - fix(puffball): clear fork recovery before the team wipe
+  - fix(puffball): erase shared files and pending forks
+  - fix(puffball): erase team-owned repository forks
+
 ## 0.26.12
 
 ### Patch Changes

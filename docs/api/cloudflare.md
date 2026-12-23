@@ -8,6 +8,49 @@
 
 # cloudflare
 
+## Classes
+
+### AppReleaseErasureRefusal
+
+A safe operator-facing hold; no provider response or recovery secret is
+included.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+```ts
+new AppReleaseErasureRefusal(reason): AppReleaseErasureRefusal;
+```
+
+###### Parameters
+
+| Parameter | Type                                                             |
+| --------- | ---------------------------------------------------------------- |
+| `reason`  | `"repository_shared"` \| `"unowned_fork"` \| `"unfinished_fork"` |
+
+###### Returns
+
+[`AppReleaseErasureRefusal`](#appreleaseerasurerefusal)
+
+###### Overrides
+
+```ts
+Error.constructor;
+```
+
+#### Properties
+
+##### reason
+
+```ts
+readonly reason: "repository_shared" | "unowned_fork" | "unfinished_fork";
+```
+
 ## Type Aliases
 
 ### AssetR2Object
@@ -1000,6 +1043,7 @@ function createTeamAppReleaseErasure(
   bucket,
   assetPolicy?,
   now?,
+  forkRequests?,
 ): object;
 ```
 
@@ -1007,25 +1051,28 @@ Read every catalog reference before deleting content-addressed R2 objects.
 
 #### Parameters
 
-| Parameter                       | Type                                                                                                               | Default value     |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------- |
-| `database`                      | [`AppReleaseD1Database`](#appreleased1database)                                                                    | `undefined`       |
-| `bucket`                        | [`ErasureBucket`](#erasurebucket)                                                                                  | `undefined`       |
-| `assetPolicy?`                  | \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \} | `undefined`       |
-| `assetPolicy.maxManifestBytes?` | `number`                                                                                                           | `positiveInteger` |
-| `assetPolicy.maxObjects?`       | `number`                                                                                                           | `positiveInteger` |
-| `assetPolicy.maxObjectBytes?`   | `number`                                                                                                           | `positiveInteger` |
-| `assetPolicy.maxTotalBytes?`    | `number`                                                                                                           | `positiveInteger` |
-| `now?`                          | () => `number`                                                                                                     | `Date.now`        |
+| Parameter                       | Type                                                                                                               | Default value     | Description                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------- | --------------------------------------------------------------------------------- |
+| `database`                      | [`AppReleaseD1Database`](#appreleased1database)                                                                    | `undefined`       | -                                                                                 |
+| `bucket`                        | [`ErasureBucket`](#erasurebucket)                                                                                  | `undefined`       | -                                                                                 |
+| `assetPolicy?`                  | \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \} | `undefined`       | -                                                                                 |
+| `assetPolicy.maxManifestBytes?` | `number`                                                                                                           | `positiveInteger` | -                                                                                 |
+| `assetPolicy.maxObjects?`       | `number`                                                                                                           | `positiveInteger` | -                                                                                 |
+| `assetPolicy.maxObjectBytes?`   | `number`                                                                                                           | `positiveInteger` | -                                                                                 |
+| `assetPolicy.maxTotalBytes?`    | `number`                                                                                                           | `positiveInteger` | -                                                                                 |
+| `now?`                          | () => `number`                                                                                                     | `Date.now`        | -                                                                                 |
+| `forkRequests?`                 | (`teamId`) => `Promise`\<readonly `Readonly`\<\{ `appId`: `string`; `repository`: `string`; \}\>[]\>               | `...`             | Trusted Team request inventory, never identities supplied by an erasure manifest. |
 
 #### Returns
 
-| Name               | Type                                                                                                                                                                                                                                                                       | Description                                                               |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `verifyManifest()` | ( `teamId`, `appIds`, `keys` ) => `Promise`\<\{ `teamId`: `string`; `apps`: `object`[]; `repositories`: `string`[]; \}\>                                                                                                                                                   | Reject any live App or R2 key outside this Team's current or retry scope. |
-| `preflight()`      | (`teamId`) => `Promise`\<\{ `teamId`: `string`; `apps`: `object`[]; `repositories`: `string`[]; \}\>                                                                                                                                                                       | Inventory Team catalog rows, exclusive objects, and source repositories.  |
-| `erase()`          | (`teamId`) => `Promise`\<\{ `apps`: `number`; \}\>                                                                                                                                                                                                                         | Remove one Team's catalog and exclusive objects, resuming pending jobs.   |
-| `readback()`       | ( `teamId`, `appIds`, `keys` ) => `Promise`\<\{ `clear`: `boolean`; `personalClear`: `boolean`; `retainedArtifacts`: `object`[]; `remaining`: `string`[]; `pending`: `string`[]; `obligationTeams`: `string`[]; `obligationPages`: `string`[]; `objects`: `string`[]; \}\> | Verify the named Apps, pending jobs, obligations and exclusive objects.   |
+| Name               | Type                                                                                                                                                                                                                                                                       | Description                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `verifyManifest()` | ( `teamId`, `appIds`, `keys` ) => `Promise`\<\{ `teamId`: `string`; `apps`: `object`[]; `repositories`: `string`[]; `unfinishedForks`: `object`[]; \}\>                                                                                                                    | Reject any live App or R2 key outside this Team's current or retry scope.                        |
+| `preflightForks()` | (`teamId`) => `Promise`\<`void`\>                                                                                                                                                                                                                                          | Refuse unsafe fork custody before any Team or child storage is erased.                           |
+| `eraseForks()`     | (`teamId`) => `Promise`\<`void`\>                                                                                                                                                                                                                                          | Clear unregistered pending copies and verify absence while the Team still owns its request list. |
+| `preflight()`      | (`teamId`) => `Promise`\<\{ `teamId`: `string`; `apps`: `object`[]; `repositories`: `string`[]; `unfinishedForks`: `object`[]; \}\>                                                                                                                                        | Inventory Team catalog rows, exclusive objects, and source repositories.                         |
+| `erase()`          | (`teamId`) => `Promise`\<\{ `apps`: `number`; \}\>                                                                                                                                                                                                                         | Remove one Team's catalog and exclusive objects, resuming pending jobs.                          |
+| `readback()`       | ( `teamId`, `appIds`, `keys` ) => `Promise`\<\{ `clear`: `boolean`; `personalClear`: `boolean`; `retainedArtifacts`: `object`[]; `remaining`: `string`[]; `pending`: `string`[]; `obligationTeams`: `string`[]; `obligationPages`: `string`[]; `objects`: `string`[]; \}\> | Verify named Apps, pending jobs and fork recovery state, obligations and Team-owned objects.     |
 
 ---
 
