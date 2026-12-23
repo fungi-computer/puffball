@@ -19,7 +19,8 @@
     "src/git-representation.ts",
     "src/inbox.ts",
     "src/background-replay.ts",
-    "src/sql-storage.ts"
+    "src/sql-storage.ts",
+    "src/erasure-refusal.ts"
   ],
   "tsconfig": "tsconfig.json",
   "out": "docs/api",

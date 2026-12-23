@@ -1,5 +1,16 @@
 # @fungi.computer/puffball
 
+## 0.26.14
+
+### Patch Changes
+
+- Changes since 0.26.13:
+
+  - fix(agar): keep the Inbox readable when it holds a row of an unknown kind
+  - fix(agar): show a conversation whose state this App does not know
+  - fix: declare erasure checker inputs and packed docs
+  - fix: keep erasing teams suspended and alert operators
+
 ## 0.26.13
 
 ### Patch Changes

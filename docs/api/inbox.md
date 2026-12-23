@@ -68,6 +68,26 @@ type MemberInboxDeltaItem = typeof memberInboxDeltaItemSchema.Type;
 
 One record carried by an Inbox row delta.
 
+---
+
+### MemberInboxItemIdentity
+
+```ts
+type MemberInboxItemIdentity =
+  | Readonly<{
+      agentId: string;
+      sessionId: string;
+    }>
+  | Pick<WorkflowReviewInboxItem, "kind" | "installationId" | "key">
+  | AgentIdentityInboxItem
+  | Readonly<{
+      kind: "unknown";
+      id: string;
+    }>;
+```
+
+The facts that identify an Inbox record, whatever its state.
+
 ## Variables
 
 ### memberInboxSessionSchema
@@ -191,7 +211,10 @@ const memberInboxItemSchema: Union<
 >;
 ```
 
-The INBOX wire has one vocabulary on every host and App client.
+The INBOX wire has one vocabulary on every host and App client. An older client
+only counts the rows of a kind it does not know. So a new kind names its row by
+`agentId`, `sessionId`, `installationId` or `key`, and its removal has the same
+names with `deleted: true`.
 
 ---
 
@@ -309,9 +332,9 @@ Stable placement across review transitions; Map iterations remain distinct.
 
 #### Parameters
 
-| Parameter | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `item`    | \| \{ `agentId`: `string`; `sessionId`: `string`; `title`: `string`; `triggerId?`: `string`; `createdAt`: `number`; `lastActivityAt`: `number`; `settledAt?`: `number`; `visitedAt?`: `number`; `state`: `"running"` \| `"done"` \| `"needs_you"` \| `"errored"`; \} \| \{ `agentId`: `string`; `sessionId`: `string`; `state`: `"unavailable"`; \} \| \{ `kind`: `"workflow-review"`; `key`: \{ `runId`: `string`; `nodeId`: `string`; `iteration`: `string`; \}; `installationId`: `string`; `workflowId`: `string` \| `null`; `workflowTitle`: `string`; `reviewTitle`: `string`; `reviewers`: `"runner"` \| `"owners"`; `show`: readonly `Json`[]; `choices?`: readonly `string`[]; `openedAt`: `number`; `expiresAt`: `number`; `state`: `"closed"` \| `"pending"` \| `"answered"` \| `"delivered"` \| `"timed_out"`; \} \| \{ `kind`: `"agent-identity"`; `agentId`: `string`; \} \| \{ `agentId`: `string`; `sessionId`: `string`; `deleted`: `true`; \} |
+| Parameter | Type                                                  |
+| --------- | ----------------------------------------------------- |
+| `item`    | [`MemberInboxItemIdentity`](#memberinboxitemidentity) |
 
 #### Returns
 

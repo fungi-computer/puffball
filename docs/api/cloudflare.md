@@ -8,49 +8,6 @@
 
 # cloudflare
 
-## Classes
-
-### AppReleaseErasureRefusal
-
-A safe operator-facing hold; no provider response or recovery secret is
-included.
-
-#### Extends
-
-- `Error`
-
-#### Constructors
-
-##### Constructor
-
-```ts
-new AppReleaseErasureRefusal(reason): AppReleaseErasureRefusal;
-```
-
-###### Parameters
-
-| Parameter | Type                                                             |
-| --------- | ---------------------------------------------------------------- |
-| `reason`  | `"repository_shared"` \| `"unowned_fork"` \| `"unfinished_fork"` |
-
-###### Returns
-
-[`AppReleaseErasureRefusal`](#appreleaseerasurerefusal)
-
-###### Overrides
-
-```ts
-Error.constructor;
-```
-
-#### Properties
-
-##### reason
-
-```ts
-readonly reason: "repository_shared" | "unowned_fork" | "unfinished_fork";
-```
-
 ## Type Aliases
 
 ### AssetR2Object

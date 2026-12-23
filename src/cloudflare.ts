@@ -1,3 +1,4 @@
+import { AppReleaseErasureRefusal } from "./erasure-refusal.js";
 import { appSourceSharingSchema } from "./publisher.js";
 import {
   retainRequestAbandonment,
@@ -483,23 +484,6 @@ export type ErasureBucket = AppReleaseR2Bucket & {
   delete(key: string): Promise<void>;
 };
 
-function erasureRefusalMessage(reason: AppReleaseErasureRefusal["reason"]) {
-  if (reason === "repository_shared")
-    return "Artifacts repository is shared with another Team. An operator must resolve custody before erasure.";
-  if (reason === "unowned_fork")
-    return "Artifacts repository has descendant forks outside this Team's plan. An operator must resolve unfinished requests; another Team's fork stays protected. Keep the Team suspended.";
-  return "An operator must resolve this unregistered App fork before erasure. A member retry requires explicitly resuming the Team, completing the retry, then suspending it again.";
-}
-
-/** A safe operator-facing hold; no provider response or recovery secret is included. */
-export class AppReleaseErasureRefusal extends Error {
-  constructor(
-    readonly reason: "repository_shared" | "unowned_fork" | "unfinished_fork",
-  ) {
-    super(erasureRefusalMessage(reason));
-    this.name = "AppReleaseErasureRefusal";
-  }
-}
 const erasureForkSchema = Schema.Struct({
   appId: appIdSchema,
   repository: Schema.NonEmptyString.check(Schema.isMaxLength(1024)),

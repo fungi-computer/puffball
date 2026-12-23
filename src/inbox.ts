@@ -66,7 +66,12 @@ export const workflowReviewInboxItemSchema = Schema.Struct({
 /** A reviewer-visible projection of a saved Workflow review. */
 export type WorkflowReviewInboxItem = typeof workflowReviewInboxItemSchema.Type;
 
-/** The INBOX wire has one vocabulary on every host and App client. */
+/**
+ * The INBOX wire has one vocabulary on every host and App client. An older
+ * client only counts the rows of a kind it does not know. So a new kind names
+ * its row by `agentId`, `sessionId`, `installationId` or `key`, and its removal
+ * has the same names with `deleted: true`.
+ */
 export const memberInboxItemSchema = Schema.Union([
   memberInboxSessionSchema,
   workflowReviewInboxItemSchema,
@@ -102,10 +107,18 @@ export function memberInboxKey(agentId: string, sessionId: string): string {
   return `${agentId}\u0000${sessionId}`;
 }
 
+/** The facts that identify an Inbox record, whatever its state. */
+export type MemberInboxItemIdentity =
+  | Readonly<{ agentId: string; sessionId: string }>
+  | Pick<WorkflowReviewInboxItem, "kind" | "installationId" | "key">
+  | AgentIdentityInboxItem
+  | Readonly<{ kind: "unknown"; id: string }>;
+
 /** Stable placement across review transitions; Map iterations remain distinct. */
-export function memberInboxItemKey(item: MemberInboxDeltaItem): string {
+export function memberInboxItemKey(item: MemberInboxItemIdentity): string {
   if ("kind" in item && item.kind === "agent-identity")
     return JSON.stringify([item.kind, item.agentId]);
+  if ("kind" in item && item.kind === "unknown") return item.id;
   return "kind" in item
     ? JSON.stringify([
         item.kind,

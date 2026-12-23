@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.26.13",
+  "version": "0.26.14",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -110,6 +110,10 @@
     "./sql-storage": {
       "types": "./dist/sql-storage.d.ts",
       "import": "./dist/sql-storage.js"
+    },
+    "./erasure-refusal": {
+      "types": "./dist/erasure-refusal.d.ts",
+      "import": "./dist/erasure-refusal.js"
     }
   },
   "files": [
