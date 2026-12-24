@@ -4,7 +4,6 @@ import { createContext, Script } from "node:vm";
 
 import { expect, it } from "vitest";
 
-import { scaledBudgetMs } from "../../../tooling/repository/scripts/proof-budget.mjs";
 import { launchA12PublicWebsite } from "../examples/a1-2-public-website.js";
 
 type ProcessResult = Readonly<{
@@ -328,58 +327,54 @@ it(launcherArtifactDigestLaw, async () => {
   }
 });
 
-it(
-  launcherLaw,
-  async ({ signal }) => {
-    const interactive = startInteractiveLauncher(signal);
+it(launcherLaw, async ({ signal }) => {
+  const interactive = startInteractiveLauncher(signal);
+  try {
+    const orchidUrl = await interactive.readyUrl;
+    expect(orchidUrl).toMatch(orchidUrlPattern);
+
+    const cold = await fetch(orchidUrl, { signal });
+    const warm = await fetch(orchidUrl, { signal });
+    expect(cold.status).toBe(200);
+    expect(warm.status).toBe(200);
+    expect(cold.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(warm.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const coldHtml = await cold.text();
+    expect(await warm.text()).toBe(coldHtml);
+    expect(coldHtml).toContain("Orchid");
+    expect(coldHtml).toContain("sha256:");
+
+    await interactive.revoke();
+    const revoked = await fetch(orchidUrl, { signal });
+    expect(revoked.status).toBe(503);
+    const unavailableHtml = await revoked.text();
+    expect(unavailableHtml).toContain("Unavailable");
+    expect(unavailableHtml).not.toContain(coldHtml);
+
+    interactive.send("q\n");
+    await expect(interactive.finish).resolves.toMatchObject({
+      signal: null,
+      status: 0,
+    });
+
+    await expect(runSelfCheck(signal)).resolves.toMatchObject({
+      signal: null,
+      status: 0,
+    });
+
+    const interrupted = startInteractiveLauncher(signal);
     try {
-      const orchidUrl = await interactive.readyUrl;
-      expect(orchidUrl).toMatch(orchidUrlPattern);
-
-      const cold = await fetch(orchidUrl, { signal });
-      const warm = await fetch(orchidUrl, { signal });
-      expect(cold.status).toBe(200);
-      expect(warm.status).toBe(200);
-      expect(cold.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      expect(warm.headers.get("content-type")).toBe("text/html; charset=utf-8");
-      const coldHtml = await cold.text();
-      expect(await warm.text()).toBe(coldHtml);
-      expect(coldHtml).toContain("Orchid");
-      expect(coldHtml).toContain("sha256:");
-
-      await interactive.revoke();
-      const revoked = await fetch(orchidUrl, { signal });
-      expect(revoked.status).toBe(503);
-      const unavailableHtml = await revoked.text();
-      expect(unavailableHtml).toContain("Unavailable");
-      expect(unavailableHtml).not.toContain(coldHtml);
-
-      interactive.send("q\n");
-      await expect(interactive.finish).resolves.toMatchObject({
+      expect(await interrupted.readyUrl).toMatch(orchidUrlPattern);
+      interrupted.interrupt();
+      const interruptedResult = await interrupted.finish;
+      expect(interruptedResult).toMatchObject({
         signal: null,
         status: 0,
       });
-
-      await expect(runSelfCheck(signal)).resolves.toMatchObject({
-        signal: null,
-        status: 0,
-      });
-
-      const interrupted = startInteractiveLauncher(signal);
-      try {
-        expect(await interrupted.readyUrl).toMatch(orchidUrlPattern);
-        interrupted.interrupt();
-        const interruptedResult = await interrupted.finish;
-        expect(interruptedResult).toMatchObject({
-          signal: null,
-          status: 0,
-        });
-      } finally {
-        interrupted.stop();
-      }
     } finally {
-      interactive.stop();
+      interrupted.stop();
     }
-  },
-  scaledBudgetMs(20_000),
-);
+  } finally {
+    interactive.stop();
+  }
+});

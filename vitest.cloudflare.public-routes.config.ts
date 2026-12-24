@@ -1,3 +1,4 @@
+import { hangLimits } from "../../tooling/repository/scripts/test-limits.mjs";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 export default defineConfig({
@@ -14,5 +15,8 @@ export default defineConfig({
       },
     }),
   ],
-  test: { include: ["test/cloudflare-public-route-claims.test.mjs"] },
+  test: {
+    ...hangLimits,
+    include: ["test/cloudflare-public-route-claims.test.mjs"],
+  },
 });

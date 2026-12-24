@@ -1,3 +1,4 @@
+import { hangLimits } from "../../tooling/repository/scripts/test-limits.mjs";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
@@ -11,6 +12,7 @@ export default defineConfig({
     }),
   ],
   test: {
+    ...hangLimits,
     include: ["test/cloudflare-transition-storage-boundary.test.mjs"],
   },
 });
