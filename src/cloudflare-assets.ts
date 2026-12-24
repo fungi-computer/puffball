@@ -2,17 +2,26 @@ import {
   handleAssetRequest,
   type AssetManifest,
 } from "@fungi.computer/cloudflare-worker-bundler/assets";
+import * as Effect from "effect/Effect";
+import type { AppReleaseCore } from "./effect.js";
 import type {
   AppReleaseCatalog,
+  Release,
   ReleaseId,
   ResolvedApp,
   StableRoute,
-  VerifiedArtifactRead,
 } from "./index.js";
+import {
+  AppReleaseReleaseAbsentError,
+  AppReleaseTransitionReleaseRevokedError,
+  AppReleaseTransitionReleaseUnverifiedError,
+  type VerifiedAppArtifactReference,
+} from "./internal/app-release-contract.js";
 import {
   assetBuildMediaType,
   decodeAssetBuild,
   publicAssetBase,
+  type AssetBuild,
   type AssetBuildPolicy,
   type BuildAsset,
 } from "./assets.js";
@@ -53,10 +62,14 @@ export function matchesAssetObject(
     object.size !== asset.byteLength
   )
     return false;
-  const digest = Array.from(new Uint8Array(object.checksums.sha256), (byte) =>
+  return sha256Digest(object.checksums.sha256) === asset.digest;
+}
+
+function sha256Digest(hash: ArrayBuffer): string {
+  const hex = Array.from(new Uint8Array(hash), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  return `sha256:${digest}` === asset.digest;
+  return `sha256:${hex}`;
 }
 
 /** Verify every reference with bounded sequential native metadata reads. */
@@ -87,7 +100,141 @@ export async function readSelectedAssetBuild(options: {
 }): Promise<Response> {
   if (options.app.ui?.mediaType !== assetBuildMediaType)
     throw new AssetBuildUnavailableError();
-  return serveAssetBuild(options.app.ui, {
+  return serveAssetBuild(
+    decodeAssetBuild(options.app.ui.bytes.copy(), options.policy),
+    { ...options, expectedBase: options.base, allowRelativeMount: true },
+  );
+}
+
+/** An eligible Release and the list of files its UI is made of. */
+export type EligibleAssetBuild = Readonly<{
+  release: Release;
+  build: AssetBuild;
+}>;
+
+/** Answers which files an eligible Release may serve; see {@link createEligibleAssetBuilds}. */
+export type EligibleAssetBuilds = (
+  options: Readonly<{
+    catalog: Pick<AppReleaseCore, "resolveEligibleAppMetadata">;
+    releaseId: ReleaseId;
+    bucket: Pick<AssetR2Bucket, "get">;
+    policy: AssetBuildPolicy;
+  }>,
+) => Promise<EligibleAssetBuild | null>;
+
+/**
+ * Which files an eligible Release may serve, for a page that loads many of
+ * them one request at a time.
+ *
+ * Whether the Release may be used is read from the catalog on every call and
+ * never remembered: a revoked, unverified or absent Release is null at once,
+ * and a catalog that cannot answer is a failure, never a refusal.
+ * Only the list of files is remembered, under its own SHA-256, so a list can
+ * never go stale. `rememberedBytes` bounds the encoded lists held; the least
+ * recently used leave first and are simply read and verified again.
+ *
+ * Calls that arrive together each read the list: a Worker request may not
+ * wait for another request's read.
+ */
+export function createEligibleAssetBuilds(
+  rememberedBytes: number,
+): EligibleAssetBuilds {
+  const remembered = new Map<
+    string,
+    Readonly<{ build: AssetBuild; byteLength: number }>
+  >();
+  let held = 0;
+  const forget = (key: string) => {
+    held -= remembered.get(key)?.byteLength ?? 0;
+    remembered.delete(key);
+  };
+  const remember = (key: string, build: AssetBuild, byteLength: number) => {
+    forget(key);
+    if (byteLength > rememberedBytes) return;
+    remembered.set(key, { build, byteLength });
+    held += byteLength;
+    for (const oldest of remembered.keys()) {
+      if (held <= rememberedBytes) break;
+      forget(oldest);
+    }
+  };
+  return async ({ catalog, releaseId, bucket, policy }) => {
+    const eligible = () =>
+      Effect.runPromise(
+        catalog.resolveEligibleAppMetadata(releaseId).pipe(
+          Effect.map(({ release, description }) => ({
+            release,
+            ui: description.ui,
+          })),
+          Effect.catchIf(refusesRelease, () => Effect.succeed(null)),
+        ),
+      );
+    const app = await eligible();
+    if (app?.ui?.mediaType !== assetBuildMediaType) return null;
+    const { release, ui } = app;
+    // A list was accepted under one policy; another policy decides afresh.
+    const key = JSON.stringify([
+      ui.digest,
+      policy.maxManifestBytes,
+      policy.maxObjects,
+      policy.maxObjectBytes,
+      policy.maxTotalBytes,
+    ]);
+    const known = remembered.get(key);
+    if (known !== undefined) {
+      remember(key, known.build, known.byteLength);
+      return { release, build: known.build };
+    }
+    const build = await readAssetBuild(ui, bucket, policy);
+    remember(key, build, ui.byteLength);
+    // The read took time in which the Release may have been revoked.
+    return (await eligible()) === null ? null : { release, build };
+  };
+}
+
+/** The catalog answered, and the answer is that this Release may not be used. */
+function refusesRelease(cause: unknown): boolean {
+  return (
+    cause instanceof AppReleaseReleaseAbsentError ||
+    cause instanceof AppReleaseTransitionReleaseUnverifiedError ||
+    cause instanceof AppReleaseTransitionReleaseRevokedError
+  );
+}
+
+/** Read one file list by its verified reference and check its bytes. */
+async function readAssetBuild(
+  reference: VerifiedAppArtifactReference,
+  bucket: Pick<AssetR2Bucket, "get">,
+  policy: AssetBuildPolicy,
+): Promise<AssetBuild> {
+  const object = await bucket.get(reference.artifactRef);
+  if (object === null) throw new AssetBuildUnavailableError();
+  if (
+    object.version !== reference.version ||
+    object.size !== reference.byteLength ||
+    object.size > policy.maxManifestBytes
+  ) {
+    await object.body.cancel();
+    throw new AssetBuildUnavailableError();
+  }
+  const bytes = await new Response(object.body).arrayBuffer();
+  if (
+    sha256Digest(await crypto.subtle.digest("SHA-256", bytes)) !==
+    reference.digest
+  )
+    throw new AssetBuildUnavailableError();
+  return decodeAssetBuild(new Uint8Array(bytes), policy);
+}
+
+/** Serve one file of a build that {@link createEligibleAssetBuilds} resolved for this request. */
+export function serveEligibleAssetBuild(options: {
+  build: AssetBuild;
+  /** Trusted host mount pathname, ending in `/`. */
+  base: string;
+  bucket: AssetR2Bucket;
+  request: Request;
+}): Promise<Response> {
+  return serveAssetBuild(options.build, {
     ...options,
     expectedBase: options.base,
     allowRelativeMount: true,
@@ -107,7 +254,8 @@ export async function readPublicAssetBuild(options: {
     options.stableRoute,
     options.expectedReleaseId,
   );
-  return serveAssetBuild(snapshot, {
+  const build = decodeAssetBuild(snapshot.bytes.copy(), options.policy);
+  return serveAssetBuild(build, {
     ...options,
     expectedBase: publicAssetBase(
       options.stableRoute,
@@ -119,17 +267,15 @@ export async function readPublicAssetBuild(options: {
 }
 
 async function serveAssetBuild(
-  snapshot: Pick<VerifiedArtifactRead, "bytes">,
+  build: AssetBuild,
   options: {
     bucket: AssetR2Bucket;
-    policy: AssetBuildPolicy;
     request: Request;
     expectedBase?: string;
     allowRelativeMount?: boolean;
     cachePublicChunks?: boolean;
   },
 ): Promise<Response> {
-  const build = decodeAssetBuild(snapshot.bytes.copy(), options.policy);
   const base =
     build.base === "./" && options.allowRelativeMount
       ? (options.expectedBase ?? "/")

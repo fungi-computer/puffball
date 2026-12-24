@@ -1,5 +1,28 @@
 # @fungi.computer/puffball
 
+## 0.27.0
+
+### Minor Changes
+
+- Changes since 0.26.15:
+
+  - fix(hub): show a desktop file's catalog outage as a failure
+  - perf(hub): read a desktop's file list once, not for every file
+  - fix(sites): go live and decide who can open a site in one step
+  - fix(files): stream uploads and Site files, and keep a paid Site open
+  - fix(hub): take over a shared boot check when its Hub is gone
+  - fix(sites): open a private site only once its new version is live
+  - feat(agar): let an app ask to read the team's billing
+  - feat(hub): let an admin take over an Agent whose maker left the Team
+  - fix(sites): say that a deleted site's name stays closed
+  - fix(sites): publish a build folder .gitignore hides and name a refused file
+  - fix(sites): name a team-only site and ask before opening it up
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.4.5
+
 ## 0.26.15
 
 ### Patch Changes

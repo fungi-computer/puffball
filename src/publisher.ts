@@ -139,6 +139,11 @@ export const appSourceForkRefusals = {
     message: "Only Team owners and admins can fork this App.",
   },
   not_a_member: { status: 403, message: "You are not a member of this Team." },
+  maker_left: {
+    status: 403,
+    message:
+      "The person who made this Agent has left the Team. A Team owner or admin can take the Agent over in Team settings.",
+  },
   role_lacks_capability: {
     status: 403,
     message: "Your Team role cannot fork Apps.",

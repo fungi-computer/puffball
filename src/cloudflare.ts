@@ -14,6 +14,11 @@ export {
   type SitePublicationReservation,
   type SiteDelivery,
   type SiteRecord,
+  type SitePromotion,
+} from "./internal/site-publications.js";
+import {
+  sitePromotionStatements,
+  type SitePromotion,
 } from "./internal/site-publications.js";
 import {
   buyerReferenceSchemaSql,
@@ -1609,7 +1614,8 @@ async function acquireSlot(
              claim_id = excluded.claim_id,
              cooling_code = NULL,
              expires_at = excluded.expires_at
-           WHERE app_release_boot_run_claims.expires_at <= ?`,
+           WHERE app_release_boot_run_claims.expires_at <= ?
+             OR app_release_boot_run_claims.claim_id = excluded.claim_id`,
     )
     .bind(
       releaseId,
@@ -1759,9 +1765,13 @@ export function createD1BootCapabilityRows(
   };
 }
 
-/** Create the D1-backed App Release store with private public-website authority. */
+/**
+ * Create the D1-backed App Release store with private public-website authority.
+ * With `site`, a promotion also decides who may open that Site, or isn't written.
+ */
 export function createD1AppReleaseStore(
   database: AppReleaseD1Database,
+  site?: SitePromotion,
 ): PromiseAppReleaseStore & {
   readonly transitionObligations: AppReleaseTransitionObligationStore;
 } {
@@ -2283,6 +2293,10 @@ export function createD1AppReleaseStore(
       }),
     persistTransition: (request, receipt) =>
       storeOperation(async () => {
+        const along =
+          site !== undefined && request.kind === "promotion"
+            ? sitePromotionStatements(database, site)
+            : undefined;
         const insert =
           request.kind === "revocation"
             ? `INSERT INTO app_release_transitions
@@ -2302,6 +2316,7 @@ export function createD1AppReleaseStore(
                  )))
                  AND NOT EXISTS (SELECT 1 FROM app_release_transitions t
                    WHERE (t.operation_kind=? AND t.idempotency_key=?) OR t.transition_id=?)
+                 ${along?.guard.sql ?? ""}
                ON CONFLICT DO NOTHING
                RETURNING transition_id, operation_kind, idempotency_key, release_id, public_surface_id`;
         const values = [
@@ -2319,12 +2334,21 @@ export function createD1AppReleaseStore(
                 request.kind,
                 request.idempotencyKey,
                 receipt.transitionId,
+                ...(along?.guard.values ?? []),
               ]),
         ];
-        const inserted = await database
-          .prepare(insert)
-          .bind(...values)
-          .first();
+        const statement = database.prepare(insert).bind(...values);
+        let inserted: unknown;
+        if (along === undefined) inserted = await statement.first();
+        else {
+          const results = await database.batch([
+            statement,
+            ...along.follow(receipt.transitionId),
+          ]);
+          if (results.length !== 3 || results.some((row) => !row.success))
+            throw new Error("Site promotion unavailable");
+          inserted = results[0]?.results[0] ?? null;
+        }
         if (inserted !== null) {
           return {
             kind: "created",

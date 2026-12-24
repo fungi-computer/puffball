@@ -23,11 +23,16 @@ import {
   stableRouteSchema,
   releaseIdSchema,
 } from "./app-release-schema.js";
-import { SitePublicationError, siteTrafficDay } from "../site-publication.js";
+import {
+  SitePublicationError,
+  siteOpenedNotice,
+  siteTrafficDay,
+} from "../site-publication.js";
 import { insertPublicSurfaceSql } from "./public-route-sql.js";
 import { publicRouteKey } from "../public-route-policy.js";
 import type { AppReleaseD1Database } from "../cloudflare.js";
 import type {
+  AppTransitionId,
   PublicSurface,
   ReleaseId,
   Sha256Digest,
@@ -95,11 +100,93 @@ const surfaceOf = (
   stableRoute: parseStableRoute(row.stable_route),
   site: { name: row.site_name },
 });
+/** A deleted Site keeps its name, so an old link never opens someone's new one. */
+const nameClosed = () =>
+  new SitePublicationError({ code: "denied", reason: "site_name_closed" });
 const failure = (cause: unknown) => {
   if (cause instanceof SitePublicationError) return cause;
   reportFailure("sites.catalog", cause);
   return new SitePublicationError({ code: "unavailable" });
 };
+
+/** Who may open the Site once this publication's version is the one served. */
+export type SitePromotion = Readonly<{
+  teamId: string;
+  actorId: string;
+  siteId: string;
+  /** Names this change in the Site's append-only operation receipts. */
+  requestId: string;
+  requestDigest: Sha256Digest;
+  /** What the publication saw when it started. */
+  seen: SiteDelivery["site_visibility"];
+  visibility: SiteDelivery["site_visibility"];
+  /** Used only when the Site isn't unlisted yet; a shared link never changes. */
+  link: { digest: Sha256Digest; sealed: string } | null;
+}>;
+
+/**
+ * Puts a Site's visibility in the same transaction as its promotion, so a
+ * version is never served to more people than its publication asked for. A
+ * publication may close the Site, or open it from the visibility it saw; it
+ * can't undo someone else's closing.
+ */
+export function sitePromotionStatements(
+  database: AppReleaseD1Database,
+  site: SitePromotion,
+) {
+  const visibilities = ["public", "unlisted", "private"] as const;
+  const from = visibilities.filter(
+    (now) =>
+      now === site.seen || siteOpenedNotice(now, site.visibility) === undefined,
+  );
+  const promoted =
+    "EXISTS(SELECT 1 FROM app_release_transitions WHERE transition_id=? AND public_surface_id=?)";
+  return {
+    /** Joins the promotion's own conditions, where `e` is the selected Surface. */
+    guard: {
+      sql: `AND EXISTS(SELECT 1 FROM app_release_public_surfaces site WHERE site.public_surface_id=e.public_surface_id
+        AND site.publisher_team_id=? AND site.site_visibility IN (SELECT value FROM json_each(?)))`,
+      values: [site.teamId, JSON.stringify(from)],
+    },
+    /** Run after the promotion; both do nothing unless it was written. */
+    follow: (transitionId: AppTransitionId) => [
+      database
+        .prepare(
+          `UPDATE app_release_public_surfaces SET site_visibility=?,
+            site_link_digest=CASE WHEN ?<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_digest ELSE ? END,
+            site_link_sealed=CASE WHEN ?<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_sealed ELSE ? END,
+            site_revision=site_revision+1,site_last_request=?
+          WHERE public_surface_id=? AND publisher_team_id=? AND ${promoted}`,
+        )
+        .bind(
+          site.visibility,
+          site.visibility,
+          site.link?.digest ?? null,
+          site.visibility,
+          site.link?.sealed ?? null,
+          site.requestId,
+          site.siteId,
+          site.teamId,
+          transitionId,
+          site.siteId,
+        ),
+      database
+        .prepare(
+          `INSERT INTO app_release_site_operations(team_id,request_id,public_surface_id,request_digest,actor_id)
+          SELECT ?,?,?,?,? WHERE ${promoted}`,
+        )
+        .bind(
+          site.teamId,
+          site.requestId,
+          site.siteId,
+          site.requestDigest,
+          site.actorId,
+          transitionId,
+          site.siteId,
+        ),
+    ],
+  };
+}
 
 /** Native reservation only. Releases and promotions still use the catalog owner. */
 export function createD1SitePublications(database: AppReleaseD1Database) {
@@ -168,14 +255,15 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
       });
     },
     /**
-     * Count one visitor request against the Site's UTC-day cap in a single
-     * statement. False means the cap is already spent and nothing was counted.
+     * Count one visitor request for the Site's UTC day in a single statement
+     * and return the day's count. Null means `limit` is already spent and
+     * nothing was counted; a null `limit` always counts.
      */
     admitTraffic(input: {
       siteId: string;
       now: number;
-      limit: number;
-    }): Effect.Effect<boolean, SitePublicationError> {
+      limit: number | null;
+    }): Effect.Effect<number | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
@@ -185,9 +273,17 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
               ON CONFLICT(public_surface_id,day) DO UPDATE SET requests=requests+1 WHERE requests<?
               RETURNING requests`,
             )
-            .bind(input.siteId, siteTrafficDay(input.now), input.limit)
+            .bind(
+              input.siteId,
+              siteTrafficDay(input.now),
+              input.limit ?? Number.MAX_SAFE_INTEGER,
+            )
             .first();
-          return row !== null;
+          return row === null
+            ? null
+            : Schema.decodeUnknownSync(
+                Schema.Struct({ requests: Schema.Number }),
+              )(row).requests;
         },
       });
     },
@@ -330,6 +426,13 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             new SitePublicationError({ code: "denied" }),
           );
         if (
+          operation.kind === "visibility" &&
+          operation.from !== before.site_visibility
+        )
+          return yield* Effect.fail(
+            new SitePublicationError({ code: "conflict" }),
+          );
+        if (
           operation.kind === "rotate" &&
           before.site_visibility !== "unlisted"
         )
@@ -445,8 +548,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
               )
               .first(),
           );
-          if (row.deleted === 1)
-            throw new SitePublicationError({ code: "denied" });
+          if (row.deleted === 1) throw nameClosed();
           if (row.existing === 0 && row.total >= input.limit)
             throw new SitePublicationError({ code: "limit" });
         },
@@ -522,8 +624,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             )
             .bind(input.teamId, input.name)
             .first();
-          if (tombstone !== null)
-            throw new SitePublicationError({ code: "denied" });
+          if (tombstone !== null) throw nameClosed();
           const appId = parseAppId(appIdentityCodec.generate());
           const surfaceId = issuePublicSurfaceId();
           const route = parseStableRoute(`/site-${nanoid(32)}`);

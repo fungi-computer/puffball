@@ -110,6 +110,7 @@ export const appCapabilityIds = [
   "world",
   "channels.read",
   "channels.personal.manage",
+  "billing.read",
 ] as const;
 /**
  * What Full access means for a method that requires this capability: `auto`
@@ -154,6 +155,7 @@ export const appCapabilityFullAccess = {
   world: "human",
   "channels.read": "auto",
   "channels.personal.manage": "human",
+  "billing.read": "auto",
 } as const satisfies Record<
   (typeof appCapabilityIds)[number],
   "auto" | "human"

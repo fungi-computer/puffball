@@ -39,10 +39,15 @@ new SitePublicationError(...args): SitePublicationError;
 ###### Inherited from
 
 ```ts
-Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
-  code: Schema.Literals(sitePublicationCodes),
-  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
-}).constructor;
+Schema.TaggedError<SitePublicationError>()(
+  "SitePublicationError",
+  {
+    code: Schema.Literals(sitePublicationCodes),
+    reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+    / The caller's own file that was refused, and why, in plain words. /
+    detail: Schema.optional(Schema.String),
+  },
+).constructor
 ```
 
 #### Properties
@@ -56,25 +61,57 @@ readonly code: "invalid" | "denied" | "unavailable" | "conflict" | "too_large" |
 ###### Inherited from
 
 ```ts
-Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
-  code: Schema.Literals(sitePublicationCodes),
-  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
-}).code;
+Schema.TaggedError<SitePublicationError>()(
+  "SitePublicationError",
+  {
+    code: Schema.Literals(sitePublicationCodes),
+    reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+    / The caller's own file that was refused, and why, in plain words. /
+    detail: Schema.optional(Schema.String),
+  },
+).code
 ```
 
 ##### reason?
 
 ```ts
-readonly optional reason?: "agent_not_granted" | "site_link_keyring_missing";
+readonly optional reason?: "agent_not_granted" | "site_link_keyring_missing" | "site_name_closed";
 ```
 
 ###### Inherited from
 
 ```ts
-Schema.TaggedError<SitePublicationError>()("SitePublicationError", {
-  code: Schema.Literals(sitePublicationCodes),
-  reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
-}).reason;
+Schema.TaggedError<SitePublicationError>()(
+  "SitePublicationError",
+  {
+    code: Schema.Literals(sitePublicationCodes),
+    reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+    / The caller's own file that was refused, and why, in plain words. /
+    detail: Schema.optional(Schema.String),
+  },
+).reason
+```
+
+##### detail?
+
+```ts
+readonly optional detail?: string;
+```
+
+The caller's own file that was refused, and why, in plain words.
+
+###### Inherited from
+
+```ts
+Schema.TaggedError<SitePublicationError>()(
+  "SitePublicationError",
+  {
+    code: Schema.Literals(sitePublicationCodes),
+    reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+    / The caller's own file that was refused, and why, in plain words. /
+    detail: Schema.optional(Schema.String),
+  },
+).detail
 ```
 
 ## Type Aliases
@@ -284,11 +321,13 @@ type SitePublicationResult =
       url: string;
       visibility: "public" | "unlisted" | "private";
       releaseId: string;
+      notice?: string;
     }>
   | Readonly<{
       kind: "rejected";
       code: SitePublicationCode;
       reason?: SitePublicationReason;
+      detail?: string;
     }>;
 ```
 
@@ -345,8 +384,7 @@ type SiteInfo = Readonly<{
   traffic: Readonly<{
      day: string;
      requests: number;
-     dailyLimit: number;
-     limited: boolean;
+     dailyLimitWithoutCredit: number;
      resetsAt: string;
   }>;
 }> &
@@ -543,6 +581,9 @@ the cause.
 | <a id="property-not_a_member"></a> `not_a_member`                               | `object`                                                                                                                                                         | -                                                                                                                                                                |
 | `not_a_member.status`                                                           | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
 | `not_a_member.message`                                                          | `"You are not a member of this Team."`                                                                                                                           | `"You are not a member of this Team."`                                                                                                                           |
+| <a id="property-maker_left"></a> `maker_left`                                   | `object`                                                                                                                                                         | -                                                                                                                                                                |
+| `maker_left.status`                                                             | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
+| `maker_left.message`                                                            | `"The person who made this Agent has left the Team. A Team owner or admin can take the Agent over in Team settings."`                                            | `"The person who made this Agent has left the Team. A Team owner or admin can take the Agent over in Team settings."`                                            |
 | <a id="property-role_lacks_capability"></a> `role_lacks_capability`             | `object`                                                                                                                                                         | -                                                                                                                                                                |
 | `role_lacks_capability.status`                                                  | `403`                                                                                                                                                            | `403`                                                                                                                                                            |
 | `role_lacks_capability.message`                                                 | `"Your Team role cannot fork Apps."`                                                                                                                             | `"Your Team role cannot fork Apps."`                                                                                                                             |
@@ -599,6 +640,7 @@ const appSourceForkResultSchema: Union<
           | "publisher_missing"
           | "owner_required"
           | "not_a_member"
+          | "maker_left"
           | "role_lacks_capability"
           | "not_installed"
           | "invalid_request"
@@ -629,8 +671,9 @@ The native fork reply, shared with App SDK consumers on either host.
 const sitePublicationLimits: object;
 ```
 
-Bounds of captured, already-built Computer output; runtime policy may be
-stricter.
+Bounds of captured, already-built Computer output. A file crosses the Agent's
+tool call whole (16 MiB there), and a Site is a Release, so the count and the
+total are a Release's. The host's asset policy must admit at least as much.
 
 #### Type Declaration
 
@@ -648,14 +691,14 @@ stricter.
 const siteTrafficLimits: object;
 ```
 
-Hard per-Site traffic ceilings. Levi, 2026-11-25: every Site has a daily request
-cap so no Team gets a surprise bill; the day is a UTC calendar day.
+What a Team without credit may serve from one Site in a UTC calendar day. A Team
+with credit has no daily limit (owner decision, 2026-12-23).
 
 #### Type Declaration
 
-| Name                                                | Type     | Default value |
-| --------------------------------------------------- | -------- | ------------- |
-| <a id="property-dailyrequests"></a> `dailyRequests` | `100000` | `100_000`     |
+| Name                                                                          | Type     | Default value |
+| ----------------------------------------------------------------------------- | -------- | ------------- |
+| <a id="property-dailyrequestswithoutcredit"></a> `dailyRequestsWithoutCredit` | `100000` | `100_000`     |
 
 ---
 
@@ -795,12 +838,15 @@ Closed rejection vocabulary for publication and retry lookup.
 const sitePublicationReasons: readonly [
   "agent_not_granted",
   "site_link_keyring_missing",
+  "site_name_closed",
 ];
 ```
 
 Which check refused, when the coarse code does not say. Closed and free of ids.
 `agent_not_granted` is the same reason Agent App actions use: the Team owner has
-not given this Agent the Team Git "Publish Apps" permission.
+not given this Agent the Team Git "Publish Apps" permission. `site_name_closed`:
+a deleted Site had this name, and a deleted name never reopens; the caller picks
+another.
 
 ---
 
@@ -833,6 +879,7 @@ const siteMutationRequestSchema: Union<
       requestId: String;
       siteId: refine<PublicSurfaceId, String>;
       kind: Literal<"visibility">;
+      from: Literals<readonly ["public", "unlisted", "private"]>;
       visibility: Literals<readonly ["public", "unlisted", "private"]>;
     }>,
     Struct<{
@@ -863,6 +910,7 @@ function isAppSourceForkRefusal(
   | "publisher_missing"
   | "owner_required"
   | "not_a_member"
+  | "maker_left"
   | "role_lacks_capability"
   | "not_installed"
   | "invalid_request"
@@ -888,10 +936,11 @@ Recognize a refusal code at an App or host transport boundary.
 #### Returns
 
 code is "publisher\_missing" \| "owner\_required" \| "not\_a\_member" \|
-"role\_lacks\_capability" \| "not\_installed" \| "invalid\_request" \|
-"fork\_conflict" \| "source\_metadata\_unavailable" \| "provider\_unavailable"
-\| "source\_private" \| "source\_not\_shared" \| "source\_unavailable" \|
-"release\_unavailable" \| "source\_changed" \| "build\_recipe\_unavailable"
+"maker\_left" \| "role\_lacks\_capability" \| "not\_installed" \|
+"invalid\_request" \| "fork\_conflict" \| "source\_metadata\_unavailable" \|
+"provider\_unavailable" \| "source\_private" \| "source\_not\_shared" \|
+"source\_unavailable" \| "release\_unavailable" \| "source\_changed" \|
+"build\_recipe\_unavailable"
 
 ---
 
@@ -932,6 +981,27 @@ Midnight UTC that ends `now`'s traffic day, in milliseconds.
 #### Returns
 
 `number`
+
+---
+
+### siteOpenedNotice()
+
+```ts
+function siteOpenedNotice(from, to): string | undefined;
+```
+
+Plain words for a change that lets more people open a Site; otherwise undefined.
+
+#### Parameters
+
+| Parameter | Type                                      |
+| --------- | ----------------------------------------- |
+| `from`    | `"private"` \| `"public"` \| `"unlisted"` |
+| `to`      | `"private"` \| `"public"` \| `"unlisted"` |
+
+#### Returns
+
+`string` \| `undefined`
 
 ---
 

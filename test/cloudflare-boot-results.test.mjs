@@ -143,6 +143,13 @@ describe("release boot-run slots in the global catalog", () => {
     await expect(
       claims.acquire({ ...key, claimId: "after", now: 1_500, leaseMs: 500 }),
     ).resolves.toEqual({ kind: "acquired" });
+    // Its holder renews a live claim; another asker still waits.
+    await expect(
+      claims.acquire({ ...key, claimId: "after", now: 1_900, leaseMs: 500 }),
+    ).resolves.toEqual({ kind: "acquired" });
+    await expect(
+      claims.acquire({ ...key, claimId: "late", now: 2_300, leaseMs: 500 }),
+    ).resolves.toEqual({ kind: "held" });
   });
 
   it("shares an inconclusive code during its cooldown, then frees the slot", async () => {

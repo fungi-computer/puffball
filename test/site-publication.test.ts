@@ -76,7 +76,7 @@ it("bounds file count, per-file bytes and total bytes before native publication"
   expect(
     accepts({
       kind: "static",
-      files: Array.from({ length: 6 }, (_, index) => ({
+      files: Array.from({ length: 7 }, (_, index) => ({
         path: index === 0 ? "index.html" : `${String(index)}.txt`,
         ...object,
         byteLength: sitePublicationLimits.fileBytes,
