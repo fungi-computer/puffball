@@ -58,6 +58,7 @@ const appReleaseIdFamily = defineIdFamily({
     transition: { prefix: "app_transition" },
     surface: { prefix: "ps" },
     erasure: { prefix: "app_erasure" },
+    removal: { prefix: "file_removal" },
   },
 });
 
@@ -67,6 +68,7 @@ export const appSurfaceIdCodec = appReleaseIdFamily.surface;
 export const appIdentityCodec = appReleaseIdFamily.app;
 export const appReleaseIdentityCodec = appReleaseIdFamily.release;
 export const appErasureIdCodec = appReleaseIdFamily.erasure;
+export const fileRemovalIdCodec = appReleaseIdFamily.removal;
 
 /** Canonical Effect Schema for one Global App identifier. */
 export const appIdSchema = Schema.String.pipe(Schema.refine(isAppId));

@@ -13,15 +13,25 @@ const boundedIdentity = Schema.String.pipe(
   Schema.check(Schema.isMaxLength(256)),
 );
 
-/** Canonical source repository resolved by the product publisher. */
+/**
+ * Canonical source repository resolved by the product publisher. An
+ * `installation` source is one project an installation keeps for its Team: the
+ * host owns the repository, and the App's recipe is in each of its commits.
+ */
 export const appSourceRepositorySchema = Schema.Struct({
-  provider: Schema.Literals(["artifacts", "github"]),
+  provider: Schema.Literals(["artifacts", "github", "installation"]),
   repository: Schema.String.pipe(
     Schema.check(Schema.isMinLength(1)),
     Schema.check(Schema.isMaxLength(1024)),
   ),
   branch: Schema.Literal("main"),
 });
+
+/** Every kind of source one App may be registered with. */
+export const teamAppPublisherProviderSchema = Schema.Literals([
+  ...appSourceRepositorySchema.fields.provider.literals,
+  "captured-output",
+]);
 
 /** Captured Site output carries Release provenance rather than a fictitious repository. */
 export const appPublicationSourceSchema = Schema.Union([

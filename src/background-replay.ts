@@ -216,9 +216,10 @@ export const backgroundWakeSchema = z.lazy(() =>
       originMethod: z.string().refine(isAppApiMethodName),
       observed: z.strictObject({
         authorityVersion: revision,
-        artifactDigest: z.custom<Sha256Digest>((value) =>
-          Schema.is(sha256DigestSchema)(value),
-        ),
+        // Absent when the lane was noted before the call that read the code.
+        artifactDigest: z
+          .custom<Sha256Digest>((value) => Schema.is(sha256DigestSchema)(value))
+          .optional(),
         // Oyster has no member revision. The Hub supplies its real directory revision.
         membershipVersion: revision.optional(),
       }),

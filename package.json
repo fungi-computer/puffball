@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -59,6 +59,10 @@
       "types": "./dist/app-origin-paths.d.ts",
       "import": "./dist/app-origin-paths.js"
     },
+    "./site-host": {
+      "types": "./dist/site-host.d.ts",
+      "import": "./dist/site-host.js"
+    },
     "./public-routes": {
       "types": "./dist/public-routes.d.ts",
       "import": "./dist/public-routes.js"
@@ -74,6 +78,14 @@
     "./artifact-dispositions": {
       "types": "./dist/artifact-dispositions.d.ts",
       "import": "./dist/artifact-dispositions.js"
+    },
+    "./build-on-merge-notice": {
+      "types": "./dist/build-on-merge-notice.d.ts",
+      "import": "./dist/build-on-merge-notice.js"
+    },
+    "./push-waiting-notice": {
+      "types": "./dist/push-waiting-notice.d.ts",
+      "import": "./dist/push-waiting-notice.js"
     },
     "./seller-closure-notice": {
       "types": "./dist/seller-closure-notice.d.ts",
@@ -133,9 +145,9 @@
   "dependencies": {
     "@fungi.computer/cairn": "0.1.2",
     "effect": "4.0.2",
-    "@fungi.computer/cloudflare-worker-bundler": "0.2.3-fungi.2",
+    "@fungi.computer/cloudflare-worker-bundler": "0.2.3-fungi.3",
     "zod": "4.4.3",
-    "@fungi.computer/watchdog": "0.4.5",
+    "@fungi.computer/watchdog": "0.5.0",
     "@fungi.computer/gills": "0.4.2"
   },
   "devDependencies": {

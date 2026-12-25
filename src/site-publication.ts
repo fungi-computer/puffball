@@ -85,7 +85,17 @@ const staticExtensions = new Set([
   "webp",
   "avif",
   "ico",
+  "woff",
   "woff2",
+  "ttf",
+  "otf",
+  "mp4",
+  "webm",
+  "mp3",
+  "ogg",
+  "wav",
+  "pdf",
+  "csv",
   "wasm",
   "txt",
   "xml",
@@ -218,7 +228,8 @@ export type AdmittedSitePublication = SitePublicationRequest &
     teamId: string;
     actorId: string;
     teamOrigin?: string | undefined;
-    siteLimit: number;
+    /** How many Sites the Team can have; null when no number holds. */
+    siteLimit: number | null;
   }>;
 
 /** Site reads remain scoped to the Team selected by the trusted door. */

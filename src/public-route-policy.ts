@@ -7,7 +7,6 @@ import {
 /** CTO customer-publication policy. Deployment projects this one configuration. */
 export const publicRoutePolicy = {
   version: 1,
-  maxPublicRoutesPerTeam: 20,
   maxUnusedSurfacesPerApp: 20,
   releaseCooldownSeconds: 7 * 24 * 60 * 60,
   erasureTombstoneSeconds: 90 * 24 * 60 * 60,

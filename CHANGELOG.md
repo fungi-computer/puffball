@@ -1,5 +1,44 @@
 # @fungi.computer/puffball
 
+## 0.28.0
+
+### Minor Changes
+
+- Changes since 0.27.0:
+
+  - fix(trellis): say why a webhook change was refused
+  - fix(oyster): tell a package.json's text from a too large one
+  - feat(bonsai): read a project's build on merge from the Hub
+  - fix(hub): let a project's App answer reach Bonsai
+  - fix(sites): say minutes, not a minute, while old Site files are removed
+  - fix(tourtois): leave Zod's language files out of the backend
+  - feat(hub): make a Bonsai project an App of the Team
+  - feat(hub): build, check and install what is merged to main
+  - feat(publisher): register an App from a Team's own project
+  - fix(hub): keep trying a push its App could not take in, and say so
+  - fix(apps): run members' saved work and git pushes for hosted apps
+  - fix(sites): limit one visitor's made-up files and hear of new credit in
+    seconds
+  - feat(sites): include 5 sites without Pro and 20 with it
+  - fix(sites): keep a public site's files for a minute and limit each site
+    alone
+  - fix(sites): remove a version's list of files only after its files
+  - fix(sites): make every clean-up of a deleted Site get further
+  - fix(sites): let one attempt at a time remove a deleted Site's files
+  - feat(sites): remove a deleted Site's files after seven days
+  - fix(puffball): erase a Team however many versions the catalog holds
+  - fix(sites): a closed site leaves the browser too
+  - feat(sites): open team-only sites on their own address
+  - feat(sites): name the team when an operator closes a site
+  - feat(sites): let an operator close a site by its address
+  - feat(sites): give every site an address of its own
+  - feat(trellis): receive signed workflow webhooks
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/watchdog@0.5.0
+
 ## 0.27.0
 
 ### Minor Changes

@@ -343,7 +343,7 @@ type AdmittedSitePublication = SitePublicationRequest &
     teamId: string;
     actorId: string;
     teamOrigin?: string;
-    siteLimit: number;
+    siteLimit: number | null;
   }>;
 ```
 
@@ -456,13 +456,27 @@ Current Site projection or deletion receipt after an admitted lifecycle intent.
 
 ```ts
 const appSourceRepositorySchema: Struct<{
-  provider: Literals<readonly ["artifacts", "github"]>;
+  provider: Literals<readonly ["artifacts", "github", "installation"]>;
   repository: String;
   branch: Literal<"main">;
 }>;
 ```
 
-Canonical source repository resolved by the product publisher.
+Canonical source repository resolved by the product publisher. An `installation`
+source is one project an installation keeps for its Team: the host owns the
+repository, and the App's recipe is in each of its commits.
+
+---
+
+### teamAppPublisherProviderSchema
+
+```ts
+const teamAppPublisherProviderSchema: Literals<
+  readonly ["artifacts", "github", "installation", "captured-output"]
+>;
+```
+
+Every kind of source one App may be registered with.
 
 ---
 
@@ -472,7 +486,7 @@ Canonical source repository resolved by the product publisher.
 const appPublicationSourceSchema: Union<
   readonly [
     Struct<{
-      provider: Literals<readonly ["artifacts", "github"]>;
+      provider: Literals<readonly ["artifacts", "github", "installation"]>;
       repository: String;
       branch: Literal<"main">;
     }>,
@@ -517,7 +531,7 @@ const teamAppPublisherRegistrationSchema: Struct<{
   source: Union<
     readonly [
       Struct<{
-        provider: Literals<readonly ["artifacts", "github"]>;
+        provider: Literals<readonly ["artifacts", "github", "installation"]>;
         repository: String;
         branch: Literal<"main">;
       }>,

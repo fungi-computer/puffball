@@ -1,10 +1,8 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import type { SiteMutationRequest } from "../site-publication.js";
 import { reportFailure } from "./failure.js";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { nanoid } from "@fungi.computer/cairn";
 import {
   issuePublicSurfaceId,
   parseAppId,
@@ -28,6 +26,7 @@ import {
   siteOpenedNotice,
   siteTrafficDay,
 } from "../site-publication.js";
+import { closeSiteFiles } from "./closed-site-files.js";
 import { insertPublicSurfaceSql } from "./public-route-sql.js";
 import { publicRouteKey } from "../public-route-policy.js";
 import type { AppReleaseD1Database } from "../cloudflare.js";
@@ -48,6 +47,11 @@ const deliverySchema = Schema.Struct({
   site_visibility: Schema.Literals(["public", "unlisted", "private"]),
   release_id: releaseIdSchema,
   site_link_digest: Schema.NullOr(sha256DigestSchema),
+});
+const ownerSchema = Schema.Struct({
+  app_id: appIdSchema,
+  publisher_team_id: Schema.String,
+  stable_route: stableRouteSchema,
 });
 /** One current, eligible Site selection, read in one native snapshot. */
 export type SiteDelivery = Readonly<{
@@ -79,6 +83,9 @@ const readSiteSql = `SELECT s.public_surface_id,s.app_id,s.stable_route,s.publis
   (SELECT CASE WHEN EXISTS(SELECT 1 FROM app_release_selection_ready e WHERE e.public_surface_id=s.public_surface_id AND e.release_id=t.release_id) THEN t.release_id ELSE NULL END FROM app_release_transitions t WHERE t.public_surface_id=s.public_surface_id
    AND t.operation_kind IN ('promotion','rollback') ORDER BY t.sequence DESC LIMIT 1) AS release_id
   FROM app_release_public_surfaces s WHERE s.site_name IS NOT NULL`;
+
+const overLimit = (total: number, limit: number | null) =>
+  limit !== null && total >= limit;
 
 /** Site Surface and immutable Release identity reserved by a request. */
 export type SitePublicationReservation = Readonly<{
@@ -188,43 +195,39 @@ export function sitePromotionStatements(
   };
 }
 
+/** The readable label is stored as the route, the secret one only as a digest. */
+const labelKeys = (label: string) => [
+  `/${label}`,
+  `sha256:${createHash("sha256").update(label).digest("hex")}`,
+];
+
 /** Native reservation only. Releases and promotions still use the catalog owner. */
 export function createD1SitePublications(database: AppReleaseD1Database) {
   return {
     /** Current Site selection only; ordinary and historical App routes grant no Site access. */
     delivery(
       input:
-        | { kind: "public"; route: string }
-        | { kind: "unlisted"; capability: string }
+        | { kind: "host"; label: string }
         | { kind: "surface"; siteId: string }
-        | { kind: "private"; siteId: string },
+        | { kind: "private"; label: string },
     ): Effect.Effect<SiteDelivery | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
-          let key: string;
-          if (input.kind === "public") key = input.route;
-          else if (input.kind === "surface" || input.kind === "private")
-            key = input.siteId;
-          else {
-            if (!/^[A-Za-z0-9_-]{43}$/u.test(input.capability)) return null;
-            const decoded = Buffer.from(input.capability, "base64url");
-            if (
-              decoded.length !== 32 ||
-              decoded.toString("base64url") !== input.capability
-            )
-              return null;
-            key =
-              "sha256:" +
-              createHash("sha256").update(input.capability).digest("hex");
-          }
           const clauses = {
-            private: "s.public_surface_id=? AND s.site_visibility='private'",
+            // Only after the caller checked who asks.
+            private: "s.stable_route=? AND s.site_visibility='private'",
             // App Invocation re-admits a host-selected Site by identity and revision.
             surface: "s.public_surface_id=?",
-            public: "s.stable_route=? AND s.site_visibility='public'",
-            unlisted: "s.site_link_digest=? AND s.site_visibility='unlisted'",
+            // The readable label opens a public Site; only the secret one, kept
+            // as a digest, opens an unlisted Site. Any other label finds nothing.
+            host: `((s.stable_route=? AND s.site_visibility='public')
+              OR (s.site_link_digest=? AND s.site_visibility='unlisted'))`,
           };
+          const keys =
+            input.kind === "surface"
+              ? [input.siteId]
+              : labelKeys(input.label).slice(0, input.kind === "host" ? 2 : 1);
           const match = clauses[input.kind];
           const row = await database
             .prepare(
@@ -237,20 +240,37 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             JOIN app_release_selection_ready e ON e.public_surface_id=s.public_surface_id AND e.release_id=t.release_id
             WHERE ${match} AND s.site_name IS NOT NULL AND s.site_deleted=0`,
             )
-            .bind(key)
+            .bind(...keys)
             .first();
-          if (row === null) return null;
-          const found = Schema.decodeUnknownSync(deliverySchema)(row);
-          if (
-            input.kind === "unlisted" &&
-            (found.site_link_digest === null ||
-              !timingSafeEqual(
-                Buffer.from(key),
-                Buffer.from(found.site_link_digest),
-              ))
-          )
-            return null;
-          return found;
+          return row === null
+            ? null
+            : Schema.decodeUnknownSync(deliverySchema)(row);
+        },
+      });
+    },
+    /** The Site an operator names by its address, whoever may open it now. */
+    owner(
+      label: string,
+    ): Effect.Effect<
+      Pick<
+        SiteDelivery,
+        "app_id" | "publisher_team_id" | "stable_route"
+      > | null,
+      SitePublicationError
+    > {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          const row = await database
+            .prepare(
+              `SELECT app_id,publisher_team_id,stable_route FROM app_release_public_surfaces
+              WHERE site_name IS NOT NULL AND (stable_route=? OR site_link_digest=?)`,
+            )
+            .bind(...labelKeys(label))
+            .first();
+          return row === null
+            ? null
+            : Schema.decodeUnknownSync(ownerSchema)(row);
         },
       });
     },
@@ -298,9 +318,10 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           if (siteIds.length === 0) return new Map<string, number>();
           const rows = await database
             .prepare(
-              `SELECT public_surface_id,requests FROM app_release_site_traffic WHERE day=? AND public_surface_id IN (${siteIds.map(() => "?").join(",")})`,
+              `SELECT public_surface_id,requests FROM app_release_site_traffic WHERE day=? AND public_surface_id IN (SELECT value FROM json_each(?))`,
             )
-            .bind(siteTrafficDay(now), ...siteIds)
+            // One parameter: D1 takes at most 100, and a Team may have more Sites.
+            .bind(siteTrafficDay(now), JSON.stringify(siteIds))
             .all();
           if (!rows.success) throw new Error("Site traffic unavailable");
           return new Map(
@@ -493,8 +514,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   input.teamId,
                   operation.requestId,
                 ),
+              closeSiteFiles(database, operation.siteId, Date.now()),
             ]);
-            if (results.length !== 2 || results.some((row) => !row.success))
+            if (results.length !== 3 || results.some((row) => !row.success))
               throw new Error("Site mutation unavailable");
           },
         });
@@ -521,7 +543,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
     checkCapacity(input: {
       teamId: string;
       name: string;
-      limit: number;
+      limit: number | null;
     }): Effect.Effect<void, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
@@ -549,7 +571,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
               .first(),
           );
           if (row.deleted === 1) throw nameClosed();
-          if (row.existing === 0 && row.total >= input.limit)
+          if (row.existing === 0 && overLimit(row.total, input.limit))
             throw new SitePublicationError({ code: "limit" });
         },
       });
@@ -600,7 +622,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
       requestId: string;
       inputDigest: Sha256Digest;
       intentDigest: Sha256Digest;
-      limit: number;
+      limit: number | null;
+      /** The addresses a new Site may take, best first; it keeps the one it gets. */
+      labels: readonly string[];
     }): Effect.Effect<SitePublicationReservation, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
@@ -625,100 +649,107 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             .bind(input.teamId, input.name)
             .first();
           if (tombstone !== null) throw nameClosed();
-          const appId = parseAppId(appIdentityCodec.generate());
-          const surfaceId = issuePublicSurfaceId();
-          const route = parseStableRoute(`/site-${nanoid(32)}`);
-          const requestKey = `site:${surfaceId}`;
           // D1 batch is atomic. A concurrent publication of the same name sees
           // the first Surface; it cannot leave a second, orphaned App behind.
-          const statements = [
-            database
-              .prepare(
-                `INSERT INTO app_release_apps(app_id)
-            SELECT ? WHERE EXISTS(SELECT 1 FROM app_release_route_policy WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name=?)
+          // An address belongs to whoever took it first, deleted Sites included:
+          // without the App row every later statement refuses.
+          const statementsFor = (label: string) => {
+            const appId = parseAppId(appIdentityCodec.generate());
+            const surfaceId = issuePublicSurfaceId();
+            const route = parseStableRoute(`/${label}`);
+            return [
+              database
+                .prepare(
+                  `INSERT INTO app_release_apps(app_id)
+            SELECT ? WHERE EXISTS(SELECT 1 FROM app_release_route_policy WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM app_release_public_surfaces WHERE (publisher_team_id=? AND site_name=?) OR route_key=?)
             AND (SELECT count(*) FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name IS NOT NULL AND site_deleted=0) < ?
             AND NOT EXISTS(SELECT 1 FROM app_release_site_publications WHERE team_id=? AND request_id=?)
             ON CONFLICT DO NOTHING`,
-              )
-              .bind(
-                appId,
-                input.teamId,
-                input.name,
-                input.teamId,
-                input.limit,
-                input.teamId,
-                input.requestId,
-              ),
-            database
-              .prepare(
-                `INSERT INTO app_release_team_publishers(app_id,team_id,source_provider,source_repository,source_branch)
+                )
+                .bind(
+                  appId,
+                  input.teamId,
+                  input.name,
+                  publicRouteKey(route),
+                  input.teamId,
+                  input.limit ?? Number.MAX_SAFE_INTEGER,
+                  input.teamId,
+                  input.requestId,
+                ),
+              database
+                .prepare(
+                  `INSERT INTO app_release_team_publishers(app_id,team_id,source_provider,source_repository,source_branch)
               SELECT app_id,?,'captured-output',NULL,NULL FROM app_release_apps WHERE app_id=? ON CONFLICT DO NOTHING`,
-              )
-              .bind(input.teamId, appId),
-            database
-              .prepare(insertPublicSurfaceSql)
-              .bind(
-                surfaceId,
-                appId,
-                route,
-                publicRouteKey(route),
-                input.teamId,
-                input.actorId,
-                "customer",
-                requestKey,
-                input.name,
-              ),
-            database
-              .prepare(
-                `INSERT INTO app_release_site_publications(team_id,request_id,public_surface_id,release_id,input_digest,intent_digest)
+                )
+                .bind(input.teamId, appId),
+              database
+                .prepare(insertPublicSurfaceSql)
+                .bind(
+                  surfaceId,
+                  appId,
+                  route,
+                  publicRouteKey(route),
+                  input.teamId,
+                  input.actorId,
+                  "customer",
+                  `site:${surfaceId}`,
+                  input.name,
+                ),
+              database
+                .prepare(
+                  `INSERT INTO app_release_site_publications(team_id,request_id,public_surface_id,release_id,input_digest,intent_digest)
               VALUES (?,?,(SELECT public_surface_id FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name=? AND site_deleted=0),?,?,?)
               ON CONFLICT(team_id,request_id) DO NOTHING`,
-              )
-              .bind(
-                input.teamId,
-                input.requestId,
-                input.teamId,
-                input.name,
-                parseReleaseId(appReleaseIdentityCodec.generate()),
-                input.inputDigest,
-                input.intentDigest,
-              ),
-          ];
-          try {
-            const batch = await database.batch(statements);
-            if (
-              batch.length !== statements.length ||
-              batch.some((row) => !row.success)
-            )
-              throw new SitePublicationError({ code: "unavailable" });
-          } catch (cause) {
-            const conflict = await database
-              .prepare(
-                "SELECT input_digest FROM app_release_site_publications WHERE team_id=? AND request_id=?",
-              )
-              .bind(input.teamId, input.requestId)
-              .first();
-            if (
-              conflict !== null &&
-              Schema.decodeUnknownSync(
-                Schema.Struct({ input_digest: Schema.String }),
-              )(conflict).input_digest !== input.inputDigest
-            )
-              throw new SitePublicationError({ code: "conflict" });
-            const count = Schema.decodeUnknownSync(
-              Schema.Struct({ total: Schema.Number }),
-            )(
-              await database
-                .prepare(
-                  "SELECT count(*) AS total FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name IS NOT NULL AND site_deleted=0",
                 )
-                .bind(input.teamId)
-                .first(),
-            );
-            if (count.total >= input.limit)
-              throw new SitePublicationError({ code: "limit" });
-            throw cause;
-          }
+                .bind(
+                  input.teamId,
+                  input.requestId,
+                  input.teamId,
+                  input.name,
+                  parseReleaseId(appReleaseIdentityCodec.generate()),
+                  input.inputDigest,
+                  input.intentDigest,
+                ),
+            ];
+          };
+          for (const [index, label] of input.labels.entries())
+            try {
+              const statements = statementsFor(label);
+              const batch = await database.batch(statements);
+              if (
+                batch.length !== statements.length ||
+                batch.some((row) => !row.success)
+              )
+                throw new SitePublicationError({ code: "unavailable" });
+              break;
+            } catch (cause) {
+              const conflict = await database
+                .prepare(
+                  "SELECT input_digest FROM app_release_site_publications WHERE team_id=? AND request_id=?",
+                )
+                .bind(input.teamId, input.requestId)
+                .first();
+              if (
+                conflict !== null &&
+                Schema.decodeUnknownSync(
+                  Schema.Struct({ input_digest: Schema.String }),
+                )(conflict).input_digest !== input.inputDigest
+              )
+                throw new SitePublicationError({ code: "conflict" });
+              const count = Schema.decodeUnknownSync(
+                Schema.Struct({ total: Schema.Number }),
+              )(
+                await database
+                  .prepare(
+                    "SELECT count(*) AS total FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name IS NOT NULL AND site_deleted=0",
+                  )
+                  .bind(input.teamId)
+                  .first(),
+              );
+              if (overLimit(count.total, input.limit))
+                throw new SitePublicationError({ code: "limit" });
+              if (index === input.labels.length - 1) throw cause;
+            }
           const reserved = await database
             .prepare(
               `SELECT s.*,p.release_id,p.input_digest FROM app_release_site_publications p JOIN app_release_public_surfaces s ON s.public_surface_id=p.public_surface_id WHERE p.team_id=? AND p.request_id=?`,

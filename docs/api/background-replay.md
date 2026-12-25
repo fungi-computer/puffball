@@ -223,7 +223,7 @@ const backgroundWakeSchema: ZodLazy<
       observed: ZodObject<
         {
           authorityVersion: ZodLazy<ZodNumber>;
-          artifactDigest: ZodCustom<Sha256Digest, Sha256Digest>;
+          artifactDigest: ZodOptional<ZodCustom<Sha256Digest, Sha256Digest>>;
           membershipVersion: ZodOptional<ZodLazy<ZodNumber>>;
         },
         $strict

@@ -1,5 +1,8 @@
 import { AppReleaseErasureRefusal } from "./erasure-refusal.js";
-import { appSourceSharingSchema } from "./publisher.js";
+import {
+  appSourceSharingSchema,
+  teamAppPublisherProviderSchema,
+} from "./publisher.js";
 import {
   retainRequestAbandonment,
   markStorageRequestAbandonment,
@@ -34,7 +37,15 @@ import {
 import { publicRouteKey, publicRoutePolicy } from "./public-route-policy.js";
 import { safetyTakedownSchemaSql } from "./safety-takedown.js";
 import { assetBuildMediaType, type AssetBuildPolicy } from "./assets.js";
-import { decodeAssetBuild } from "./assets.js";
+import { createCatalogReferences } from "./internal/catalog-references.js";
+import {
+  closedSiteFilesSchemaSql,
+  holdTeamFiles,
+} from "./internal/closed-site-files.js";
+export {
+  holdTeamFiles,
+  removeClosedSiteFiles,
+} from "./internal/closed-site-files.js";
 import { appMediaType } from "./app.js";
 import type { AssetR2Bucket } from "./cloudflare-assets.js";
 export type { AssetR2Bucket, AssetR2Object } from "./cloudflare-assets.js";
@@ -498,20 +509,17 @@ const erasureAppRow = Schema.Struct({ app_id: Schema.String });
 const erasureRepositoryRow = Schema.Struct({ repository_name: Schema.String });
 const erasurePublisherRow = Schema.Struct({
   app_id: Schema.String,
-  source_provider: Schema.Literals(["artifacts", "github", "captured-output"]),
+  source_provider: teamAppPublisherProviderSchema,
   source_repository: Schema.NullOr(Schema.String),
-});
-const erasureReleaseRow = Schema.Struct({
-  description_json: Schema.NullOr(Schema.String),
-  app_id: Schema.String,
-  artifact_ref: Schema.String,
-  media_type: Schema.NullOr(Schema.String),
 });
 const erasureJobRow = Schema.Struct({
   app_id: Schema.String,
   object_keys_json: Schema.String,
   repository_name: Schema.NullOr(Schema.String),
 });
+
+const siteFilesRemoving =
+  "The files of a deleted Site are being removed. Try again in a few minutes.";
 
 /** Read every catalog reference before deleting content-addressed R2 objects. */
 export function createTeamAppReleaseErasure(
@@ -608,70 +616,20 @@ export function createTeamAppReleaseErasure(
         throw new AppReleaseErasureRefusal("unfinished_fork");
     }
   };
-  const catalogReferences = async (retainedForSeller: string | null = null) => {
-    const releases = await rows(
-      `SELECT release.app_id,release.artifact_ref,format.media_type,metadata.description_json
-       FROM app_release_releases AS release
-       LEFT JOIN app_release_release_verification_formats AS format USING(release_id)
-       LEFT JOIN app_release_release_verification_metadata AS metadata USING(release_id)
-       WHERE (? IS NULL OR EXISTS (SELECT 1 FROM app_release_buyer_references b WHERE b.release_id=release.release_id AND b.buyer_team_id<>?))
-       ORDER BY release.release_id LIMIT 10001`,
-      erasureReleaseRow,
-      retainedForSeller,
-      retainedForSeller,
-    );
-    if (releases.length > 10_000)
-      throw new Error("App Release erasure reference inventory exceeds bound");
-    const references = new Map<string, Set<string>>();
-    for (const release of releases) {
-      const owned = references.get(release.artifact_ref) ?? new Set<string>();
-      owned.add(release.app_id);
-      references.set(release.artifact_ref, owned);
-      const description =
-        release.description_json === null
-          ? null
-          : Schema.decodeUnknownSync(
-              Schema.fromJsonString(verifiedAppDescriptionSchema),
-            )(release.description_json);
-      const children =
-        description === null
-          ? []
-          : [description.ui, description.backend?.artifact ?? null].filter(
-              (child) => child !== null,
-            );
-      for (const child of children) {
-        const owners = references.get(child.artifactRef) ?? new Set<string>();
-        owners.add(release.app_id);
-        references.set(child.artifactRef, owners);
-      }
-      const manifests = [
-        ...(release.media_type === assetBuildMediaType
-          ? [release.artifact_ref]
-          : []),
-        ...children
-          .filter((child) => child.mediaType === assetBuildMediaType)
-          .map((child) => child.artifactRef),
-      ];
-      for (const manifest of manifests) {
-        if (!assetPolicy)
-          throw new Error(
-            "App Release asset policy required for erasure inventory",
-          );
-        const object = await bucket.get(manifest);
-        if (!object || object.size > assetPolicy.maxManifestBytes)
-          throw new Error("App Release asset manifest is unavailable");
-        const build = decodeAssetBuild(
-          new Uint8Array(await object.arrayBuffer()),
-          assetPolicy,
-        );
-        for (const asset of build.assets) {
-          const owners = references.get(asset.artifactRef) ?? new Set<string>();
-          owners.add(release.app_id);
-          references.set(asset.artifactRef, owners);
-        }
-      }
-    }
-    return references;
+  const { teamReferences, usedElsewhere } = createCatalogReferences(
+    database,
+    bucket,
+    assetPolicy,
+  );
+  /** Whether any version left in the catalog still names a key. */
+  const stillUsed = async (
+    teamId: string,
+    appIds: readonly string[],
+    keys: readonly string[],
+  ) => {
+    const own = await teamReferences(teamId, appIds);
+    const elsewhere = await usedElsewhere(teamId, appIds, keys);
+    return (key: string) => own.has(key) || elsewhere.has(key);
   };
   const jobs = (teamId: string) =>
     rows(
@@ -706,10 +664,10 @@ export function createTeamAppReleaseErasure(
         )
           throw new Error("App Release manifest names an unscoped App");
       }
-      const references = await catalogReferences();
+      const used = await stillUsed(teamId, [...plannedIds], keys);
       for (const key of keys) {
         if (plannedKeys.has(key)) continue;
-        if (references.has(key) || (await bucket.head(key)))
+        if (used(key) || (await bucket.head(key)))
           throw new Error("App Release manifest names an unscoped R2 object");
       }
       return plan;
@@ -728,6 +686,12 @@ export function createTeamAppReleaseErasure(
       );
       if (scope.length !== 0)
         throw new Error("App Release erasure scope is not empty");
+      const removing = await rows(
+        "SELECT app_id FROM app_release_closed_site_files WHERE team_id=? AND (state='removing' OR (state='waiting' AND removed_to IS NOT NULL))",
+        erasureAppRow,
+        teamId,
+      );
+      if (removing.length !== 0) throw new Error(siteFilesRemoving);
       // Keep every delete inside its existing App scope; erase descendants first
       // because both repository tables retain parent foreign keys.
       const apps = await rows(
@@ -756,27 +720,30 @@ export function createTeamAppReleaseErasure(
         teamId,
       );
       const { requestedForks, unfinishedForks } = await inspectForks(teamId);
-      const references = await catalogReferences();
-      const retainedReferences = await catalogReferences(teamId);
       const pending = await jobs(teamId);
       const appIds = [
         ...new Set([...apps, ...pending].map(({ app_id }) => app_id)),
       ];
+      const references = await teamReferences(teamId, appIds);
+      const retained = await teamReferences(teamId, appIds, {
+        bought: true,
+      });
+      const elsewhere = await usedElsewhere(teamId, appIds, [
+        ...references.keys(),
+      ]);
+      const exclusive = new Map<string, string[]>(
+        appIds.map((appId) => [appId, []]),
+      );
+      for (const [key, owners] of references)
+        if (!retained.has(key) && !elsewhere.has(key))
+          for (const owner of owners) exclusive.get(owner)?.push(key);
       const planned = appIds.map((appId) => {
         const existing = pending.find((row) => row.app_id === appId);
         const keys = existing
           ? Schema.decodeUnknownSync(
               Schema.fromJsonString(Schema.Array(Schema.String)),
             )(existing.object_keys_json)
-          : [...references.entries()]
-              .filter(
-                ([key, owners]) =>
-                  owners.has(appId) &&
-                  [...owners].every((owner) => appIds.includes(owner)) &&
-                  !retainedReferences.has(key),
-              )
-              .map(([key]) => key)
-              .sort();
+          : (exclusive.get(appId) ?? []).sort();
         return { appId, keys };
       });
       for (const app of planned)
@@ -827,6 +794,16 @@ export function createTeamAppReleaseErasure(
     },
     /** Remove one Team's catalog and exclusive objects, resuming pending jobs. */
     async erase(teamId: string) {
+      // No deleted Site's files may go on their own meanwhile: the plan would
+      // miss them, and what such a removal left behind.
+      const hold = async () => {
+        if (!(await holdTeamFiles(database, teamId, now())))
+          throw new Error(siteFilesRemoving);
+      };
+      // A Team that can't be erased is refused before anything is written. What
+      // counts is the plan made under the hold.
+      await this.preflight(teamId);
+      await hold();
       const plan = await this.preflight(teamId);
       await eraseForks(teamId);
       const teamErasureId = appErasureIdCodec.generate();
@@ -871,11 +848,10 @@ export function createTeamAppReleaseErasure(
       ]);
       if (obligationCleanup.some((result) => !result.success))
         throw new Error("App Release Team obligation erasure failed");
-      for (const app of plan.apps) {
-        const existing = (await jobs(teamId)).find(
-          (row) => row.app_id === app.appId,
-        );
-        if (!existing) {
+      const started = new Set((await jobs(teamId)).map(({ app_id }) => app_id));
+      for (const app of plan.apps)
+        if (!started.has(app.appId)) {
+          await hold();
           const statement = (sql: string, ...values: unknown[]) =>
             database.prepare(sql).bind(...values);
           const appId = app.appId;
@@ -989,6 +965,10 @@ export function createTeamAppReleaseErasure(
               ),
             ),
             statement(
+              "DELETE FROM app_release_closed_site_files WHERE app_id=?",
+              appId,
+            ),
+            statement(
               "DELETE FROM app_release_site_operations WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
               appId,
             ),
@@ -1034,12 +1014,28 @@ export function createTeamAppReleaseErasure(
             results.some((row) => !row.success)
           )
             throw new Error("App Release erasure transaction failed");
-          if (!(await jobs(teamId)).some((row) => row.app_id === appId))
+          if (
+            (
+              await rows(
+                "SELECT app_id FROM app_release_erasure_jobs WHERE team_id=? AND app_id=?",
+                erasureAppRow,
+                teamId,
+                appId,
+              )
+            ).length !== 1
+          )
             throw new Error("App Release erasure scope changed before commit");
         }
-        const currentReferences = await catalogReferences();
+      // One reading for every App: each has left the catalog by now, so a file
+      // that two of them shared goes with the first.
+      const used = await stillUsed(
+        teamId,
+        plan.apps.map(({ appId }) => appId),
+        plan.apps.flatMap(({ keys }) => keys),
+      );
+      for (const app of plan.apps) {
         for (const key of app.keys) {
-          if (currentReferences.has(key)) continue;
+          if (used(key)) continue;
           await bucket.delete(key);
           if (await bucket.head(key))
             throw new Error("App Release R2 object remains after delete");
@@ -1053,6 +1049,11 @@ export function createTeamAppReleaseErasure(
         if (!removed.success)
           throw new Error("App Release erasure job remains");
       }
+      const released = await database
+        .prepare("DELETE FROM app_release_team_file_holds WHERE team_id=?")
+        .bind(teamId)
+        .run();
+      if (!released.success) throw new Error("App Release file hold remains");
       return { apps: plan.apps.length };
     },
     /** Verify named Apps, pending jobs and fork recovery state, obligations and Team-owned objects. */
@@ -1097,10 +1098,10 @@ export function createTeamAppReleaseErasure(
         teamId,
         teamId,
       );
-      const references = await catalogReferences();
+      const used = await stillUsed(teamId, appIds, keys);
       const objects = [];
       for (const key of keys)
-        if (!references.has(key) && (await bucket.head(key))) objects.push(key);
+        if (!used(key) && (await bucket.head(key))) objects.push(key);
       const retained = [];
       const dispositions = createD1ArtifactDispositions(database);
       for (const appId of appIds) {
@@ -1212,8 +1213,9 @@ CREATE TABLE app_release_transition_obligation_enumeration (sequence INTEGER PRI
 CREATE TABLE app_release_transition_obligation_pages (sequence INTEGER NOT NULL REFERENCES app_release_transition_obligations(sequence), cursor TEXT, cursor_is_initial INTEGER NOT NULL CHECK(cursor_is_initial IN (0, 1)), cursor_key TEXT NOT NULL, next_cursor TEXT, complete INTEGER NOT NULL CHECK(complete IN (0, 1)), team_ids_json TEXT NOT NULL CHECK(json_valid(team_ids_json)), PRIMARY KEY(sequence, cursor_is_initial, cursor_key)) STRICT;
 CREATE TABLE app_release_transition_obligation_teams (sequence INTEGER NOT NULL REFERENCES app_release_transition_obligations(sequence), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), state TEXT NOT NULL CHECK(state IN ('pending', 'applied', 'no-op', 'expired')), PRIMARY KEY(sequence, team_id)) STRICT;
 CREATE INDEX app_release_transition_obligation_teams_pending_idx ON app_release_transition_obligation_teams(sequence, state, team_id);
-CREATE TABLE app_release_team_publishers (app_id TEXT PRIMARY KEY REFERENCES app_release_apps(app_id), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), source_provider TEXT NOT NULL CHECK(source_provider IN ('artifacts','github','captured-output')), source_repository TEXT CHECK(length(source_repository) BETWEEN 1 AND 1024), source_branch TEXT CHECK(source_branch = 'main'), template_app_id TEXT, template_seed_revision TEXT, fork_metadata TEXT CHECK(fork_metadata IS NULL OR json_valid(fork_metadata)), CHECK((template_app_id IS NULL) = (template_seed_revision IS NULL)), CHECK((source_provider='captured-output' AND source_repository IS NULL AND source_branch IS NULL AND template_app_id IS NULL) OR (source_provider<>'captured-output' AND source_repository IS NOT NULL AND source_branch IS NOT NULL))) STRICT;
+CREATE TABLE app_release_team_publishers (app_id TEXT PRIMARY KEY REFERENCES app_release_apps(app_id), team_id TEXT NOT NULL CHECK(length(team_id) BETWEEN 1 AND 256), source_provider TEXT NOT NULL CHECK(source_provider IN ('artifacts','github','captured-output','installation')), source_repository TEXT CHECK(length(source_repository) BETWEEN 1 AND 1024), source_branch TEXT CHECK(source_branch = 'main'), template_app_id TEXT, template_seed_revision TEXT, fork_metadata TEXT CHECK(fork_metadata IS NULL OR json_valid(fork_metadata)), CHECK((template_app_id IS NULL) = (template_seed_revision IS NULL)), CHECK((source_provider='captured-output' AND source_repository IS NULL AND source_branch IS NULL AND template_app_id IS NULL) OR (source_provider<>'captured-output' AND source_repository IS NOT NULL AND source_branch IS NOT NULL)), CHECK(source_provider<>'installation' OR template_app_id IS NULL)) STRICT;
 CREATE INDEX app_release_team_publishers_team_idx ON app_release_team_publishers(team_id, app_id);
+CREATE UNIQUE INDEX app_release_team_publishers_installation_repository ON app_release_team_publishers(source_repository) WHERE source_provider='installation';
 CREATE TABLE app_release_release_verification_metadata (release_id TEXT PRIMARY KEY REFERENCES app_release_release_verifications(release_id), artifact_digest TEXT NOT NULL, description_json TEXT NOT NULL CHECK(json_valid(description_json))) STRICT;
 CREATE TABLE publisher_template_seed_receipts (template_repository TEXT NOT NULL, seed_revision TEXT NOT NULL, platform_app_id TEXT NOT NULL, source_revision TEXT NOT NULL, source_tree_digest TEXT NOT NULL, recipe_json TEXT CHECK(recipe_json IS NULL OR json_valid(recipe_json)), build_recipe_digest TEXT CHECK(build_recipe_digest IS NULL OR (length(build_recipe_digest) = 71 AND substr(build_recipe_digest, 1, 7) = 'sha256:' AND substr(build_recipe_digest, 8) NOT GLOB '*[^0-9a-f]*')), CHECK((recipe_json IS NULL) = (build_recipe_digest IS NULL)), PRIMARY KEY (template_repository, seed_revision)) STRICT;
 CREATE TABLE publisher_artifacts_repositories (repository_name TEXT PRIMARY KEY CHECK(length(repository_name) BETWEEN 1 AND 128), provider_id TEXT NOT NULL CHECK(length(provider_id) > 0), default_branch TEXT NOT NULL CHECK(default_branch = 'main'), remote TEXT NOT NULL CHECK(length(remote) > 0), parent_repository TEXT REFERENCES publisher_artifacts_repositories(repository_name), CHECK(parent_repository IS NULL OR parent_repository <> repository_name)) STRICT;
@@ -1228,6 +1230,7 @@ ${platformOwnerReplaySchemaSql}
 ${buyerReferenceSchemaSql}
 ${safetyTakedownSchemaSql}
 ${artifactDispositionSchemaSql}
+${closedSiteFilesSchemaSql}
 CREATE TRIGGER app_release_apps_write_once BEFORE UPDATE ON app_release_apps BEGIN SELECT RAISE(ABORT, 'App Release apps are write-once'); END;
 CREATE TRIGGER app_release_releases_write_once BEFORE UPDATE ON app_release_releases BEGIN SELECT RAISE(ABORT, 'App Release releases are write-once'); END;
 CREATE TRIGGER app_release_verifications_write_once BEFORE UPDATE ON app_release_release_verifications BEGIN SELECT RAISE(ABORT, 'App Release verifications are write-once'); END;
@@ -1276,7 +1279,7 @@ CREATE TRIGGER app_release_closed_sellers_no_delete BEFORE DELETE ON app_release
 const teamAppPublisherRowSchema = Schema.Struct({
   app_id: appIdSchema,
   team_id: Schema.String,
-  source_provider: Schema.Literals(["artifacts", "github", "captured-output"]),
+  source_provider: teamAppPublisherProviderSchema,
   source_repository: Schema.NullOr(Schema.String),
   source_branch: Schema.NullOr(Schema.Literal("main")),
   template_app_id: Schema.NullOr(appIdSchema),
@@ -1319,6 +1322,30 @@ function registrationFromRow(
         }
       : registration,
   );
+}
+
+/** Every App a Team made from a project one of its installations keeps. */
+export async function listInstallationApps(
+  database: AppReleaseD1Database,
+  teamId: string,
+): Promise<readonly Readonly<{ appId: AppId; repository: string }>[]> {
+  const { results } = await database
+    .prepare(
+      `SELECT app_id, team_id, source_provider, source_repository, source_branch,
+              template_app_id, template_seed_revision, fork_metadata
+       FROM app_release_team_publishers
+       WHERE team_id = ? AND source_provider = 'installation' ORDER BY app_id`,
+    )
+    .bind(teamId)
+    .all();
+  return results.flatMap((row) => {
+    const { appId, source } = registrationFromRow(
+      Schema.decodeUnknownSync(teamAppPublisherRowSchema)(row),
+    );
+    return source.provider === "installation"
+      ? [{ appId, repository: source.repository }]
+      : [];
+  });
 }
 
 /** Create the native registry that joins a Team publisher to one App/source. */

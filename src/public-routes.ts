@@ -91,7 +91,8 @@ export async function configureD1PublicRoutes(
         policy.version,
         policy.digest,
         policy.json,
-        publicRoutePolicy.maxPublicRoutesPerTeam,
+        // Credit is a Team's limit, never a number of addresses.
+        Number.MAX_SAFE_INTEGER,
         publicRoutePolicy.maxUnusedSurfacesPerApp,
       ),
   ];

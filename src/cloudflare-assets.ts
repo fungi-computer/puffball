@@ -97,6 +97,8 @@ export async function readSelectedAssetBuild(options: {
   bucket: AssetR2Bucket;
   policy: AssetBuildPolicy;
   request: Request;
+  /** A Site answers a wrong address itself; an App always opens its one page. */
+  site?: boolean;
 }): Promise<Response> {
   if (options.app.ui?.mediaType !== assetBuildMediaType)
     throw new AssetBuildUnavailableError();
@@ -274,6 +276,7 @@ async function serveAssetBuild(
     expectedBase?: string;
     allowRelativeMount?: boolean;
     cachePublicChunks?: boolean;
+    site?: boolean;
   },
 ): Promise<Response> {
   const base =
@@ -304,6 +307,10 @@ async function serveAssetBuild(
       { contentType: asset.contentType, etag: asset.digest },
     ]),
   );
+  // A Site of one page is a single-page app, whose router owns every address.
+  // Any other Site has real pages, so a wrong address is its 404.html or none.
+  const pages = build.assets.filter(({ path }) => path.endsWith(".html"));
+  const onePage = pages.length === 1;
   const response = await handleAssetRequest(
     assetRequest,
     manifest,
@@ -321,10 +328,17 @@ async function serveAssetBuild(
         return object.body;
       },
     },
-    { not_found_handling: "single-page-application" },
+    {
+      not_found_handling:
+        options.site === true && !onePage
+          ? "404-page"
+          : "single-page-application",
+    },
   );
   if (options.cachePublicChunks && response)
     setPublicAssetCacheControl(response, byPath.get(url.pathname)?.path);
+  if (options.site === true && response && isSiteFile(response, url, byPath))
+    response.headers.set("Cache-Control", siteFileCacheControl);
   if (response && response.status >= 300 && response.status < 400) {
     const location = response.headers.get("Location");
     if (location) {
@@ -342,6 +356,31 @@ async function serveAssetBuild(
     }
   }
   return response ?? new Response("Not Found", { status: 404 });
+}
+
+/**
+ * What a found file of a Site answers with, never a page, a redirect or a miss.
+ * Sixty seconds is as long as a Site that was closed can still be seen, so a
+ * cache may not serve it a moment longer, not even when the Hub is away.
+ */
+export const siteFileCacheControl = "public, max-age=60, must-revalidate";
+
+function isSiteFile(
+  response: Response,
+  url: URL,
+  byPath: ReadonlyMap<string, BuildAsset>,
+): boolean {
+  if (response.status !== 200 && response.status !== 304) return false;
+  const contentType = response.headers.get("Content-Type")?.toLowerCase();
+  // A one-page Site answers a name it does not have with its page.
+  if (
+    contentType === undefined ||
+    /^(?:text\/html|application\/xhtml)/u.test(contentType)
+  )
+    return false;
+  return (
+    byPath.has(url.pathname) || byPath.has(decodeURIComponent(url.pathname))
+  );
 }
 
 /** Only the public reader supplies an exact verified manifest path here. */

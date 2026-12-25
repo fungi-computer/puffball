@@ -66,7 +66,14 @@ export const appBackendBindingKinds = {
       },
       /** Read the captured installation's registered repository identity. */
       repository: {
-        cap: "app.catalog.read",
+        cap: "app.register",
+        requires: ["git.repository"],
+        effect: "read",
+      },
+      /** Read how far a push to one project's main came on its way to the
+       * installed App. The host turns it on and runs it on its own page. */
+      buildOnMerge: {
+        cap: "app.register",
         requires: ["git.repository"],
         effect: "read",
       },
@@ -150,6 +157,11 @@ export const appBackendBindingKinds = {
         cap: "app.workflow.read",
         requires: ["workflow.run"],
         effect: "read",
+      },
+      webhookControl: {
+        cap: "app.workflow.run",
+        requires: ["workflow.run", "workflow.arm"],
+        effect: "write",
       },
       armEventTrigger: {
         cap: "app.workflow.run",

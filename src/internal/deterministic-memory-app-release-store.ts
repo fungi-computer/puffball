@@ -145,14 +145,6 @@ export function createDeterministicMemoryAppReleaseStore(
     )
       return false;
     if (held) return true;
-    if (
-      [...claims.values()].filter(
-        (value) =>
-          value.publisher.kind === "customer" &&
-          value.publisher.teamId === surface.publisher.teamId,
-      ).length >= publicRoutePolicy.maxPublicRoutesPerTeam
-    )
-      return false;
     return (
       !isReservedPublicRoute(surface.stableRoute, routes.structuralRoutes) &&
       !routes.platformRoutes.some(
