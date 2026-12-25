@@ -30,7 +30,7 @@ CREATE TABLE app_release_public_surfaces (
   site_deleted INTEGER NOT NULL DEFAULT 0 CHECK(site_deleted IN (0,1)),
   site_link_digest TEXT CHECK(site_link_digest IS NULL OR (length(site_link_digest)=71 AND substr(site_link_digest,1,7)='sha256:' AND substr(site_link_digest,8) NOT GLOB '*[^0-9a-f]*')),
   site_link_sealed TEXT,
-  site_last_request TEXT,
+  site_last_request TEXT, site_member TEXT CHECK(site_member IS NULL OR (site_visibility='private' AND length(site_member) BETWEEN 1 AND 256)),
   CHECK((site_link_digest IS NULL)=(site_link_sealed IS NULL)),
   CHECK(site_deleted=1 OR (site_visibility='unlisted')=(site_link_digest IS NOT NULL)),
   UNIQUE(publisher_team_id,request_key)
@@ -71,7 +71,9 @@ AND (
       AND ((p.source_provider='captured-output' AND s.site_name IS NOT NULL)
         OR (p.source_provider='artifacts' AND p.source_repository=p.app_id
           AND p.source_branch='main' AND p.template_app_id IS NOT NULL
-          AND p.template_app_id<>p.app_id AND p.template_seed_revision IS NOT NULL))
+          AND p.template_app_id<>p.app_id AND p.template_seed_revision IS NOT NULL)
+        OR (p.source_provider='installation' AND p.source_branch='main'
+          AND p.template_app_id IS NULL))
   ) AND (
     c.public_surface_id=s.public_surface_id OR (
       NOT EXISTS (SELECT 1 FROM app_release_platform_routes p
@@ -109,6 +111,23 @@ AND (SELECT count(*) FROM app_release_public_surfaces unused
      ))<policy.max_unused_surfaces_per_app
 ON CONFLICT DO NOTHING
 RETURNING *`;
+
+/**
+ * An App's address its Team took offline keeps its claim, so nobody else can
+ * have the name. A row is one closure; opened again, it stays as history.
+ */
+const offlineSurfaceSchemaSql = [
+  `CREATE TABLE app_release_offline_surfaces (
+  public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id),
+  operation_id TEXT NOT NULL CHECK(length(operation_id) BETWEEN 1 AND 256),
+  cause TEXT NOT NULL CHECK(cause IN ('owner','uninstalled','project-deleted')),
+  actor_id TEXT NOT NULL,
+  closed_at INTEGER NOT NULL,
+  reopened_at INTEGER,
+  PRIMARY KEY(public_surface_id,operation_id)
+) STRICT;`,
+  `CREATE UNIQUE INDEX app_release_offline_surfaces_current ON app_release_offline_surfaces(public_surface_id) WHERE reopened_at IS NULL;`,
+];
 
 /** Current route custody is separate from immutable Surface and transition history. */
 export const publicRouteSchemaSql = [
@@ -190,6 +209,7 @@ export const publicRouteSchemaSql = [
   recorded_at INTEGER NOT NULL,
   PRIMARY KEY(operation_id,phase)
 ) STRICT;`,
+  ...offlineSurfaceSchemaSql,
   `CREATE VIEW app_release_selection_ready AS
 SELECT s.public_surface_id, s.app_id, s.stable_route, s.route_key,
        s.publisher_team_id AS team_id, s.publisher_user_id AS user_id,

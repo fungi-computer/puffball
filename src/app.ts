@@ -142,6 +142,8 @@ export {
   appStorageScopes,
   emptyAppDeclaration,
   isEmptyAppDeclaration,
+  isOwnerApprovedCapability,
+  ownerApprovedCapabilities,
   resolveAppRoles,
 } from "./app-vocabulary.js";
 export type {
@@ -154,6 +156,7 @@ export type {
   AppStorageScope,
   AppStorageKey,
   EffectiveAppRole,
+  OwnerApprovedCapability,
   RoleCandidate,
 } from "./app-vocabulary.js";
 export type {

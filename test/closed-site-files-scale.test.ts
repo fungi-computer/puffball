@@ -107,6 +107,7 @@ it.each([12_000, 30_000])(
       };
       const attempt = () =>
         removeClosedSiteFiles({
+          removeRepository: () => Promise.resolve(),
           database,
           bucket,
           assetPolicy,
@@ -162,6 +163,7 @@ it("keeps the list of files until every file is gone", async () => {
     let failing = true;
     const attempt = () =>
       removeClosedSiteFiles({
+        removeRepository: () => Promise.resolve(),
         database: sqliteD1(sqlite),
         bucket: {
           get: (key) => {

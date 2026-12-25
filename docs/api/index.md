@@ -720,6 +720,16 @@ One assignable App role.
 
 ---
 
+### OwnerApprovedCapability
+
+```ts
+type OwnerApprovedCapability = (typeof ownerApprovedCapabilities)[number];
+```
+
+One capability only a Team owner may approve.
+
+---
+
 ### AppCapabilityId
 
 ```ts
@@ -776,6 +786,7 @@ type AppApi = Readonly<{
         label?: string;
         precheck?: string;
         firstRead?: true;
+        runsBeside?: true;
         present?: Readonly<{
           verb: string;
         }>;
@@ -912,6 +923,7 @@ type AppDeclaration = Readonly<{
   guidance?: string;
   handlers: readonly AppHandler[];
   receives?: readonly "git.push"[];
+  runsBeside?: readonly "git.push"[];
   icon?: string;
   roles: readonly AppRole[];
   storage?: readonly AppStorageKey[];
@@ -2603,14 +2615,16 @@ const appRoles: readonly [
   "media",
   "sessions",
   "terminal",
+  "pages",
+  "settings",
 ];
 ```
 
 Roles a user may assign to an App: the shell routes "open my inbox", file
-navigation, media and Session conversations to the App the Team chose. `shell`
-selects the approved full-access shell for the Team. Extend this list here; the
-Hub role projection then requires the new role. A role's intent and payload wire
-format lives in `@fungi.computer/agar/roles`.
+navigation, media, Session conversations and published pages to the App the Team
+chose. `shell` selects the approved full-access shell for the Team. Extend this
+list here; the Hub role projection then requires the new role. A role's intent
+and payload wire format lives in `@fungi.computer/agar/roles`.
 
 ---
 
@@ -2635,16 +2649,19 @@ const appCapabilityIds: readonly [
   "computer.writeFile",
   "computer.execute",
   "computer.create",
+  "computer.manage",
   "llm.generation",
   "media.generation",
   "media.share",
   "games:servers",
   "git.repository",
   "apps.open",
+  "apps.fork",
   "apps.call",
   "app.storage",
   "app.events.emit",
   "team.shell",
+  "team.settings",
   "marketplace.browse",
   "marketplace.purchase",
   "workflow.run",
@@ -2654,6 +2671,8 @@ const appCapabilityIds: readonly [
   "channels.read",
   "channels.personal.manage",
   "billing.read",
+  "pages.read",
+  "pages.manage",
 ];
 ```
 
@@ -2695,16 +2714,19 @@ capability id does not compile until it is classified here.
 | <a id="property-computerwritefile"></a> `computer.writeFile`            | `"auto"`  | `"auto"`      |
 | <a id="property-computerexecute"></a> `computer.execute`                | `"auto"`  | `"auto"`      |
 | <a id="property-computercreate"></a> `computer.create`                  | `"human"` | `"human"`     |
+| <a id="property-computermanage"></a> `computer.manage`                  | `"human"` | `"human"`     |
 | <a id="property-llmgeneration"></a> `llm.generation`                    | `"auto"`  | `"auto"`      |
 | <a id="property-mediageneration"></a> `media.generation`                | `"auto"`  | `"auto"`      |
 | <a id="property-mediashare"></a> `media.share`                          | `"human"` | `"human"`     |
 | <a id="property-gamesservers"></a> `games:servers`                      | `"human"` | `"human"`     |
 | <a id="property-gitrepository"></a> `git.repository`                    | `"auto"`  | `"auto"`      |
 | <a id="property-appsopen"></a> `apps.open`                              | `"auto"`  | `"auto"`      |
+| <a id="property-appsfork"></a> `apps.fork`                              | `"human"` | `"human"`     |
 | <a id="property-appscall"></a> `apps.call`                              | `"human"` | `"human"`     |
 | <a id="property-appstorage"></a> `app.storage`                          | `"auto"`  | `"auto"`      |
 | <a id="property-appeventsemit"></a> `app.events.emit`                   | `"auto"`  | `"auto"`      |
 | <a id="property-teamshell"></a> `team.shell`                            | `"human"` | `"human"`     |
+| <a id="property-teamsettings"></a> `team.settings`                      | `"human"` | `"human"`     |
 | <a id="property-marketplacebrowse"></a> `marketplace.browse`            | `"auto"`  | `"auto"`      |
 | <a id="property-marketplacepurchase"></a> `marketplace.purchase`        | `"human"` | `"human"`     |
 | <a id="property-workflowrun"></a> `workflow.run`                        | `"auto"`  | `"auto"`      |
@@ -2714,6 +2736,19 @@ capability id does not compile until it is classified here.
 | <a id="property-channelsread"></a> `channels.read`                      | `"auto"`  | `"auto"`      |
 | <a id="property-channelspersonalmanage"></a> `channels.personal.manage` | `"human"` | `"human"`     |
 | <a id="property-billingread"></a> `billing.read`                        | `"auto"`  | `"auto"`      |
+| <a id="property-pagesread"></a> `pages.read`                            | `"auto"`  | `"auto"`      |
+| <a id="property-pagesmanage"></a> `pages.manage`                        | `"human"` | `"human"`     |
+
+---
+
+### ownerApprovedCapabilities
+
+```ts
+const ownerApprovedCapabilities: readonly ["team.shell", "team.settings"];
+```
+
+Capabilities that reach the whole Team. Only a Team owner may approve one, or
+change the code of an App that holds one.
 
 ---
 
@@ -2937,13 +2972,35 @@ Whether a method that requires these capabilities may never be auto-approved.
 
 #### Parameters
 
-| Parameter  | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `requires` | readonly ( \| `"approvals"` \| `"team.issue-index.read"` \| `"agent.list"` \| `"agent.manage"` \| `"agent.rename"` \| `"agent.avatar"` \| `"agent.instructions"` \| `"agent.toolPolicy"` \| `"agent.extensions"` \| `"agent.stop"` \| `"agent.read"` \| `"agent.send"` \| `"computer.list"` \| `"computer.readFile"` \| `"computer.writeFile"` \| `"computer.execute"` \| `"computer.create"` \| `"llm.generation"` \| `"media.generation"` \| `"media.share"` \| `"games:servers"` \| `"git.repository"` \| `"apps.open"` \| `"apps.call"` \| `"app.storage"` \| `"app.events.emit"` \| `"team.shell"` \| `"marketplace.browse"` \| `"marketplace.purchase"` \| `"workflow.run"` \| `"workflow.publish"` \| `"workflow.arm"` \| `"world"` \| `"channels.read"` \| `"channels.personal.manage"` \| `"billing.read"`)[] |
+| Parameter  | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `requires` | readonly ( \| `"approvals"` \| `"team.issue-index.read"` \| `"agent.list"` \| `"agent.manage"` \| `"agent.rename"` \| `"agent.avatar"` \| `"agent.instructions"` \| `"agent.toolPolicy"` \| `"agent.extensions"` \| `"agent.stop"` \| `"agent.read"` \| `"agent.send"` \| `"computer.list"` \| `"computer.readFile"` \| `"computer.writeFile"` \| `"computer.execute"` \| `"computer.create"` \| `"computer.manage"` \| `"llm.generation"` \| `"media.generation"` \| `"media.share"` \| `"games:servers"` \| `"git.repository"` \| `"apps.open"` \| `"apps.fork"` \| `"apps.call"` \| `"app.storage"` \| `"app.events.emit"` \| `"team.shell"` \| `"team.settings"` \| `"marketplace.browse"` \| `"marketplace.purchase"` \| `"workflow.run"` \| `"workflow.publish"` \| `"workflow.arm"` \| `"world"` \| `"channels.read"` \| `"channels.personal.manage"` \| `"billing.read"` \| `"pages.read"` \| `"pages.manage"`)[] |
 
 #### Returns
 
 `boolean`
+
+---
+
+### isOwnerApprovedCapability()
+
+```ts
+function isOwnerApprovedCapability(
+  capability,
+): capability is "team.shell" | "team.settings";
+```
+
+Whether only a Team owner may approve this capability.
+
+#### Parameters
+
+| Parameter    | Type     |
+| ------------ | -------- |
+| `capability` | `string` |
+
+#### Returns
+
+capability is "team.shell" \| "team.settings"
 
 ---
 

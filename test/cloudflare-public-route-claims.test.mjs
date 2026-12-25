@@ -541,6 +541,23 @@ it("lists only a Team's live published customer routes, following promotion and 
   expect(await moderation.complete("seller-removed", "operator")).toMatchObject(
     { kind: "recorded" },
   );
+  const refusal = (stableRoute) =>
+    publicRoutes.readD1PublicRouteRefusal(db, {
+      teamId: "seller-team",
+      stableRoute,
+    });
+  const refusals = {
+    "/surfaces": "reserved",
+    "/ownedplatform": "reserved",
+    "/ownedforeign": "taken",
+    // Reads like the one above.
+    "/0wnedf0reign": "taken",
+    // Taken away from this Team by an operator.
+    "/ownedremoved": "taken",
+  };
+  for (const [stableRoute, reason] of Object.entries(refusals))
+    expect(await refusal(stableRoute), stableRoute).toBe(reason);
+  expect(await refusal("/ownedfree")).toBeUndefined();
   const first = {
     appId: "app_ownedfirst",
     publicSurfaceId: "ps_ownedfirst",

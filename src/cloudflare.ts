@@ -13,12 +13,38 @@ import {
   createD1ArtifactDispositions,
 } from "./artifact-dispositions.js";
 export {
+  countMemberSites,
   createD1SitePublications,
+  eraseMemberSites,
+  type KeptSite,
+  type SiteLookup,
   type SitePublicationReservation,
-  type SiteDelivery,
   type SiteRecord,
   type SitePromotion,
 } from "./internal/site-publications.js";
+export {
+  createD1PageViews,
+  type PageView,
+  type PageViewer,
+} from "./internal/page-views.js";
+import { pageViewsSchemaSql } from "./internal/page-views.js";
+export type { SiteDelivery } from "./internal/site-delivery.js";
+export { createD1PageTurns } from "./internal/page-turns.js";
+export {
+  createD1SiteVersions,
+  type SiteGoingBack,
+  type SiteUpdateRecord,
+  type SiteVersionDetails,
+  type SiteVersionKind,
+  type SiteVersionRecord,
+  type SiteVersionSelection,
+} from "./internal/site-versions.js";
+import {
+  siteGoingBackStatements,
+  siteVersionsErasureSql,
+  siteVersionsSchemaSql,
+  type SiteGoingBack,
+} from "./internal/site-versions.js";
 import {
   sitePromotionStatements,
   type SitePromotion,
@@ -37,6 +63,8 @@ import {
 import { publicRouteKey, publicRoutePolicy } from "./public-route-policy.js";
 import { safetyTakedownSchemaSql } from "./safety-takedown.js";
 import { assetBuildMediaType, type AssetBuildPolicy } from "./assets.js";
+import { pageTurnsSchemaSql } from "./internal/page-turns.js";
+import { createByteMemory } from "./internal/byte-memory.js";
 import { createCatalogReferences } from "./internal/catalog-references.js";
 import {
   closedSiteFilesSchemaSql,
@@ -64,6 +92,7 @@ import type {
   AppTransitionId,
   ArtifactMediaType,
   ArtifactReader,
+  ArtifactReadResult,
   IdempotencyKey,
   PublicSurfaceCreate,
   PublicSurface,
@@ -518,6 +547,10 @@ const erasureJobRow = Schema.Struct({
   repository_name: Schema.NullOr(Schema.String),
 });
 
+/** A page's repository has its App's id for a name, once a version is committed. */
+const pageRepositorySql = `(SELECT repository_name FROM publisher_artifacts_repositories WHERE repository_name=app_id
+  UNION SELECT repository_name FROM publisher_artifacts_repositories_pending WHERE repository_name=app_id)`;
+
 const siteFilesRemoving =
   "The files of a deleted Site are being removed. Try again in a few minutes.";
 
@@ -753,8 +786,15 @@ export function createTeamAppReleaseErasure(
             apps.some((row) => row.app_id === app.appId)
           )
             throw new Error("App Release R2 object is missing before erasure");
+      const pageRepositories = await rows(
+        `SELECT ${pageRepositorySql} AS repository_name FROM app_release_team_publishers
+         WHERE team_id=? AND source_provider='captured-output' AND ${pageRepositorySql} IS NOT NULL`,
+        erasureRepositoryRow,
+        teamId,
+      );
       const repositories = [
         ...new Set([
+          ...pageRepositories.map(({ repository_name }) => repository_name),
           ...apps.flatMap((app) =>
             app.source_provider === "artifacts" &&
             app.source_repository !== null
@@ -860,7 +900,7 @@ export function createTeamAppReleaseErasure(
           const erasedAt = Math.floor(erasedAtMs / 1000);
           const transaction = [
             statement(
-              "INSERT INTO app_release_erasure_jobs(app_id,team_id,object_keys_json,repository_name) SELECT app_id,?,?,CASE WHEN source_provider='artifacts' THEN source_repository ELSE NULL END FROM app_release_team_publishers WHERE app_id=? AND team_id=?",
+              `INSERT INTO app_release_erasure_jobs(app_id,team_id,object_keys_json,repository_name) SELECT app_id,?,?,CASE source_provider WHEN 'artifacts' THEN source_repository WHEN 'captured-output' THEN ${pageRepositorySql} END FROM app_release_team_publishers WHERE app_id=? AND team_id=?`,
               teamId,
               JSON.stringify(app.keys),
               appId,
@@ -969,6 +1009,10 @@ export function createTeamAppReleaseErasure(
               appId,
             ),
             statement(
+              "DELETE FROM app_release_page_views WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
+              appId,
+            ),
+            statement(
               "DELETE FROM app_release_site_operations WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
               appId,
             ),
@@ -981,15 +1025,27 @@ export function createTeamAppReleaseErasure(
               appId,
             ),
             statement(
+              "DELETE FROM app_release_site_versions WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
+              appId,
+            ),
+            statement(
+              "DELETE FROM app_release_site_updates WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
+              appId,
+            ),
+            statement(
+              "DELETE FROM app_release_offline_surfaces WHERE public_surface_id IN (SELECT public_surface_id FROM app_release_public_surfaces WHERE app_id=?)",
+              appId,
+            ),
+            statement(
               "DELETE FROM app_release_public_surfaces WHERE app_id=?",
               appId,
             ),
             statement(
-              "DELETE FROM publisher_artifacts_repositories_pending WHERE repository_name=(SELECT source_repository FROM app_release_team_publishers WHERE app_id=? AND source_provider='artifacts')",
+              "DELETE FROM publisher_artifacts_repositories_pending WHERE repository_name=(SELECT CASE source_provider WHEN 'artifacts' THEN source_repository WHEN 'captured-output' THEN app_id END FROM app_release_team_publishers WHERE app_id=?)",
               appId,
             ),
             statement(
-              "DELETE FROM publisher_artifacts_repositories WHERE repository_name=(SELECT source_repository FROM app_release_team_publishers WHERE app_id=? AND source_provider='artifacts')",
+              "DELETE FROM publisher_artifacts_repositories WHERE repository_name=(SELECT CASE source_provider WHEN 'artifacts' THEN source_repository WHEN 'captured-output' THEN app_id END FROM app_release_team_publishers WHERE app_id=?)",
               appId,
             ),
             statement(
@@ -1054,6 +1110,13 @@ export function createTeamAppReleaseErasure(
         .bind(teamId)
         .run();
       if (!released.success) throw new Error("App Release file hold remains");
+      // Last: a suspended Team's Sites stay offline until none are left.
+      const forgotten = await database
+        .prepare("DELETE FROM app_release_offline_teams WHERE team_id=?")
+        .bind(teamId)
+        .run();
+      if (!forgotten.success)
+        throw new Error("App Release offline Team remains");
       return { apps: plan.apps.length };
     },
     /** Verify named Apps, pending jobs and fork recovery state, obligations and Team-owned objects. */
@@ -1171,6 +1234,8 @@ export function createTeamAppReleaseErasure(
 export const appArtifactErasureReadbackSchema = Schema.Struct({
   clear: Schema.Boolean,
   personalClear: Schema.Boolean,
+  /** Sites in any Team that still name the person as their only visitor. */
+  memberSites: Schema.optionalKey(Schema.Number),
   retainedArtifacts: Schema.Array(artifactDispositionReadbackSchema).pipe(
     Schema.check(Schema.isMaxLength(10000)),
   ),
@@ -1203,6 +1268,7 @@ CREATE UNIQUE INDEX app_release_site_names ON app_release_public_surfaces(publis
 CREATE TABLE app_release_site_publications (team_id TEXT NOT NULL, request_id TEXT NOT NULL, public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id), release_id TEXT NOT NULL, input_digest TEXT NOT NULL, intent_digest TEXT NOT NULL, PRIMARY KEY(team_id,request_id)) STRICT;
 CREATE UNIQUE INDEX app_release_site_link_digests ON app_release_public_surfaces(site_link_digest) WHERE site_link_digest IS NOT NULL;
 CREATE TABLE app_release_site_traffic (public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id), day TEXT NOT NULL CHECK(day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), requests INTEGER NOT NULL CHECK(requests>=0), PRIMARY KEY(public_surface_id,day)) STRICT;
+CREATE TABLE app_release_offline_teams (team_id TEXT PRIMARY KEY CHECK(length(team_id) BETWEEN 1 AND 256), since INTEGER NOT NULL) STRICT;
 CREATE TABLE app_release_site_operations (team_id TEXT NOT NULL, request_id TEXT NOT NULL, public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id), request_digest TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(team_id,request_id)) STRICT;
 
 CREATE INDEX app_release_transitions_selected_surface_idx ON app_release_transitions (public_surface_id, operation_kind, sequence DESC) WHERE operation_kind IN ('promotion', 'rollback');
@@ -1231,6 +1297,9 @@ ${buyerReferenceSchemaSql}
 ${safetyTakedownSchemaSql}
 ${artifactDispositionSchemaSql}
 ${closedSiteFilesSchemaSql}
+${siteVersionsSchemaSql}
+${pageViewsSchemaSql}
+${pageTurnsSchemaSql}
 CREATE TRIGGER app_release_apps_write_once BEFORE UPDATE ON app_release_apps BEGIN SELECT RAISE(ABORT, 'App Release apps are write-once'); END;
 CREATE TRIGGER app_release_releases_write_once BEFORE UPDATE ON app_release_releases BEGIN SELECT RAISE(ABORT, 'App Release releases are write-once'); END;
 CREATE TRIGGER app_release_verifications_write_once BEFORE UPDATE ON app_release_release_verifications BEGIN SELECT RAISE(ABORT, 'App Release verifications are write-once'); END;
@@ -1270,7 +1339,8 @@ CREATE TRIGGER app_release_public_surfaces_append_only BEFORE DELETE ON app_rele
 CREATE TRIGGER app_release_transitions_append_only BEFORE DELETE ON app_release_transitions WHEN NOT EXISTS (SELECT 1 FROM app_release_erasure_scope WHERE app_id=(SELECT app_id FROM app_release_releases WHERE release_id=OLD.release_id)) BEGIN SELECT RAISE(ABORT, 'App Release transitions are append-only'); END;
 CREATE TRIGGER app_release_team_publishers_append_only BEFORE DELETE ON app_release_team_publishers WHEN NOT EXISTS (SELECT 1 FROM app_release_erasure_scope WHERE app_id=OLD.app_id) BEGIN SELECT RAISE(ABORT, 'App publisher registrations are append-only'); END;
 CREATE TRIGGER app_release_verification_metadata_append_only BEFORE DELETE ON app_release_release_verification_metadata WHEN NOT EXISTS (SELECT 1 FROM app_release_erasure_scope WHERE app_id=(SELECT app_id FROM app_release_releases WHERE release_id=OLD.release_id)) BEGIN SELECT RAISE(ABORT, 'App Release verification metadata is append-only'); END;
-CREATE TRIGGER publisher_artifacts_repositories_append_only BEFORE DELETE ON publisher_artifacts_repositories WHEN NOT EXISTS (SELECT 1 FROM app_release_erasure_scope WHERE app_id=(SELECT app_id FROM app_release_team_publishers WHERE source_provider='artifacts' AND source_repository=OLD.repository_name)) AND NOT EXISTS (SELECT 1 FROM publisher_tracker_grants WHERE repository=OLD.repository_name AND state='erasing') BEGIN SELECT RAISE(ABORT, 'Publisher Artifacts repository metadata is append-only'); END;
+CREATE TRIGGER publisher_artifacts_repositories_append_only BEFORE DELETE ON publisher_artifacts_repositories WHEN NOT EXISTS (SELECT 1 FROM app_release_erasure_scope WHERE app_id=(SELECT app_id FROM app_release_team_publishers WHERE (source_provider='artifacts' AND source_repository=OLD.repository_name) OR (source_provider='captured-output' AND app_id=OLD.repository_name))) AND NOT EXISTS (SELECT 1 FROM app_release_closed_site_files WHERE app_id=OLD.repository_name AND state='removing') AND NOT EXISTS (SELECT 1 FROM publisher_tracker_grants WHERE repository=OLD.repository_name AND state='erasing') BEGIN SELECT RAISE(ABORT, 'Publisher Artifacts repository metadata is append-only'); END;
+${siteVersionsErasureSql}
 CREATE TABLE app_release_closed_sellers (team_id TEXT PRIMARY KEY CHECK(length(team_id) BETWEEN 1 AND 256), request_id TEXT NOT NULL CHECK(length(request_id) BETWEEN 1 AND 256), closed_at INTEGER NOT NULL CHECK(closed_at >= 0 AND closed_at <= 9007199254740991)) STRICT;
 CREATE TRIGGER app_release_closed_sellers_no_update BEFORE UPDATE ON app_release_closed_sellers BEGIN SELECT RAISE(ABORT, 'Seller closure is irreversible'); END;
 CREATE TRIGGER app_release_closed_sellers_no_delete BEFORE DELETE ON app_release_closed_sellers BEGIN SELECT RAISE(ABORT, 'Seller closure is irreversible'); END;
@@ -1792,13 +1862,31 @@ export function createD1BootCapabilityRows(
   };
 }
 
+/** What changes about a Site together with its Release's transition. */
+export type SiteTransition =
+  | Readonly<{ kind: "publish"; promotion: SitePromotion }>
+  | Readonly<{ kind: "back"; back: SiteGoingBack }>;
+/** What a Site changes in the same batch as its Release's transition. */
+function siteStatements(
+  database: AppReleaseD1Database,
+  transition: ReleaseTransition["kind"],
+  site?: SiteTransition,
+) {
+  if (site?.kind === "publish" && transition === "promotion")
+    return sitePromotionStatements(database, site.promotion);
+  if (site?.kind === "back" && transition === "rollback")
+    return siteGoingBackStatements(database, site.back);
+  return undefined;
+}
+
 /**
  * Create the D1-backed App Release store with private public-website authority.
- * With `site`, a promotion also decides who may open that Site, or isn't written.
+ * With `site`, a promotion also decides who may open that Site, and either
+ * transition also makes the Site's next version, or isn't written.
  */
 export function createD1AppReleaseStore(
   database: AppReleaseD1Database,
-  site?: SitePromotion,
+  site?: SiteTransition,
 ): PromiseAppReleaseStore & {
   readonly transitionObligations: AppReleaseTransitionObligationStore;
 } {
@@ -2320,10 +2408,7 @@ export function createD1AppReleaseStore(
       }),
     persistTransition: (request, receipt) =>
       storeOperation(async () => {
-        const along =
-          site !== undefined && request.kind === "promotion"
-            ? sitePromotionStatements(database, site)
-            : undefined;
+        const along = siteStatements(database, request.kind, site);
         const insert =
           request.kind === "revocation"
             ? `INSERT INTO app_release_transitions
@@ -2368,11 +2453,12 @@ export function createD1AppReleaseStore(
         let inserted: unknown;
         if (along === undefined) inserted = await statement.first();
         else {
-          const results = await database.batch([
-            statement,
-            ...along.follow(receipt.transitionId),
-          ]);
-          if (results.length !== 3 || results.some((row) => !row.success))
+          const statements = [statement, ...along.follow(receipt.transitionId)];
+          const results = await database.batch(statements);
+          if (
+            results.length !== statements.length ||
+            results.some((row) => !row.success)
+          )
             throw new Error("Site promotion unavailable");
           inserted = results[0]?.results[0] ?? null;
         }
@@ -2465,6 +2551,43 @@ export function createR2ArtifactReader(
   return {
     read: (input) => readR2Artifact(bucket, input, snapshotPolicy, assets),
   };
+}
+
+/**
+ * Remember verified App files between reads, up to `maxBytes` in all.
+ *
+ * Only the bytes are remembered, under their reference and SHA-256, so they
+ * can never go stale. Whether a Release may be used is not a file: the catalog
+ * still reads it on every call. A publication check always reads the store,
+ * and an answer other than the verified file is never remembered.
+ *
+ * Give one memory to every reader of a process. Reads that arrive together
+ * each read the store: a Worker request may not wait for another's read.
+ */
+export function createArtifactMemory(
+  maxBytes: number,
+): (reader: ArtifactReader) => ArtifactReader {
+  const files =
+    createByteMemory<Extract<ArtifactReadResult, { kind: "verified" }>>(
+      maxBytes,
+    );
+  return (reader) => ({
+    read: async (input) => {
+      if (input.verification !== undefined) return await reader.read(input);
+      const key = JSON.stringify([
+        input.artifactRef,
+        input.expectedDigest,
+        input.expectedObject?.version ?? null,
+        input.expectedObject?.byteLength ?? null,
+      ]);
+      const known = files.recall(key);
+      if (known !== undefined) return known;
+      const result = await reader.read(input);
+      if (result.kind === "verified" && result.digest === input.expectedDigest)
+        files.remember(key, result, result.byteLength);
+      return result;
+    },
+  });
 }
 
 async function readApp(

@@ -876,6 +876,68 @@ deletes.
 
 ---
 
+### SiteTransition
+
+```ts
+type SiteTransition =
+  | Readonly<{
+      kind: "publish";
+      promotion: SitePromotion;
+    }>
+  | Readonly<{
+      kind: "back";
+      back: SiteGoingBack;
+    }>;
+```
+
+What changes about a Site together with its Release's transition.
+
+---
+
+### PageViewer
+
+```ts
+type PageViewer = Readonly<{
+  teamId: string;
+  memberId: string;
+  sessionId: string;
+  browserOrigin: string;
+  app: Readonly<{
+    address:
+      | Readonly<{
+          kind: "default";
+          appId: string;
+        }>
+      | Readonly<{
+          kind: "installation";
+          installationId: string;
+        }>;
+    authorityVersion: number;
+    releaseId: string;
+    surfaceRoute: string | null;
+  }>;
+}>;
+```
+
+Who opened a view, from which sign-in and in which App window.
+
+---
+
+### PageView
+
+```ts
+type PageView = PageViewer &
+  Readonly<{
+    siteId: string;
+    version: number | null;
+    expiresAt: number;
+  }>;
+```
+
+One open view: who looks at which version of which page, and until when.
+
+---
+
 ### SiteDelivery
 
 ```ts
@@ -886,7 +948,7 @@ type SiteDelivery = Readonly<{
   publisher_team_id: string;
   site_name: string;
   site_revision: number;
-  site_visibility: "public" | "unlisted" | "private";
+  site_visibility: SiteAudience;
   release_id: ReleaseId;
   site_link_digest: Sha256Digest | null;
 }>;
@@ -908,6 +970,21 @@ type SiteRecord = Omit<SiteDelivery, "release_id"> &
 ```
 
 Host-only Site state; its capability is encrypted, never plaintext.
+
+---
+
+### KeptSite
+
+```ts
+type KeptSite = Readonly<{
+  public_surface_id: string;
+  site_member: string;
+  made_at: number | null;
+  release_id: ReleaseId | null;
+}>;
+```
+
+One member's own Site, without its name or title.
 
 ---
 
@@ -934,15 +1011,148 @@ type SitePromotion = Readonly<{
   requestId: string;
   requestDigest: Sha256Digest;
   seen: SiteDelivery["site_visibility"];
-  visibility: SiteDelivery["site_visibility"];
+  visibility: Exclude<SiteDelivery["site_visibility"], "member"> | null;
+  asker: string | null;
+  publicSiteLimit: number | null;
   link: {
     digest: Sha256Digest;
     sealed: string;
   } | null;
+  version: SiteVersionDetails;
+  publicationId: string;
 }>;
 ```
 
 Who may open the Site once this publication's version is the one served.
+
+---
+
+### SiteLookup
+
+```ts
+type SiteLookup =
+  | Readonly<{
+      kind: "host";
+      label: string;
+    }>
+  | Readonly<{
+      kind: "surface";
+      siteId: string;
+    }>
+  | Readonly<{
+      kind: "private";
+      label: string;
+      asker: string;
+    }>;
+```
+
+How a request names a Site: by its address, its id, or for one member.
+
+---
+
+### SiteVersionDetails
+
+```ts
+type SiteVersionDetails = Readonly<{
+  actor: Readonly<{
+    kind: "agent" | "member";
+    id: string;
+  }>;
+  title: string | null;
+  changed: string | null;
+  conversation: Readonly<{
+    agentId: string;
+    sessionId: string;
+  }> | null;
+  at: number;
+}>;
+```
+
+Who made a version, what they said about it, and where.
+
+---
+
+### SiteGoingBack
+
+```ts
+type SiteGoingBack = Readonly<{
+  teamId: string;
+  siteId: string;
+  requestId: string;
+  requestDigest: Sha256Digest;
+  version: number;
+  live: number;
+  actor: SiteVersionDetails["actor"];
+  at: number;
+}>;
+```
+
+Going back to an older version, as the person saw the Site.
+
+---
+
+### SiteVersionKind
+
+```ts
+type SiteVersionKind = "static" | "worker";
+```
+
+What a version is made of: files, or a Worker with its own code.
+
+---
+
+### SiteVersionRecord
+
+```ts
+type SiteVersionRecord = Readonly<{
+  public_surface_id: PublicSurface["publicSurfaceId"];
+  number: number;
+  release_id: ReleaseId;
+  went_back_to: number | null;
+  actor_kind: "agent" | "member";
+  actor_id: string;
+  title: string | null;
+  changed: string | null;
+  agent_id: string | null;
+  session_id: string | null;
+  created_at: number;
+  kind: SiteVersionKind;
+}>;
+```
+
+One stored version of a Site.
+
+---
+
+### SiteUpdateRecord
+
+```ts
+type SiteUpdateRecord = Readonly<{
+  public_surface_id: PublicSurface["publicSurfaceId"];
+  actor_kind: "agent" | "member";
+  actor_id: string;
+  started_at: number;
+  failure: string | null;
+}>;
+```
+
+The newest attempt to publish a Site that is not live.
+
+---
+
+### SiteVersionSelection
+
+```ts
+type SiteVersionSelection = SiteDelivery &
+  Readonly<{
+    number: number;
+    live: boolean;
+    title: string;
+    kind: SiteVersionKind;
+  }>;
+```
+
+The exact Release of one version of a Site that is not deleted.
 
 ---
 
@@ -965,6 +1175,7 @@ Trusted composition limit for reading one immutable artifact.
 const appArtifactErasureReadbackSchema: Struct<{
   clear: Boolean;
   personalClear: Boolean;
+  memberSites: optionalKey<Number>;
   retainedArtifacts: $Array<
     Struct<{
       disposition_id: String;
@@ -1175,14 +1386,15 @@ function createD1AppReleaseStore(
 ```
 
 Create the D1-backed App Release store with private public-website authority.
-With `site`, a promotion also decides who may open that Site, or isn't written.
+With `site`, a promotion also decides who may open that Site, and either
+transition also makes the Site's next version, or isn't written.
 
 #### Parameters
 
-| Parameter  | Type                                                                                                                                                                                                                                                                                                                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `database` | [`AppReleaseD1Database`](#appreleased1database)                                                                                                                                                                                                                                                                                                                                  |
-| `site?`    | `Readonly`\<\{ `teamId`: `string`; `actorId`: `string`; `siteId`: `string`; `requestId`: `string`; `requestDigest`: [`Sha256Digest`](index.md#sha256digest); `seen`: `"private"` \| `"public"` \| `"unlisted"`; `visibility`: `"private"` \| `"public"` \| `"unlisted"`; `link`: \| \{ `digest`: [`Sha256Digest`](index.md#sha256digest); `sealed`: `string`; \} \| `null`; \}\> |
+| Parameter  | Type                                            |
+| ---------- | ----------------------------------------------- |
+| `database` | [`AppReleaseD1Database`](#appreleased1database) |
+| `site?`    | [`SiteTransition`](#sitetransition)             |
 
 #### Returns
 
@@ -1220,6 +1432,34 @@ manifest object sweep.
 #### Returns
 
 [`ArtifactReader`](index.md#artifactreader)
+
+---
+
+### createArtifactMemory()
+
+```ts
+function createArtifactMemory(maxBytes): (reader) => ArtifactReader;
+```
+
+Remember verified App files between reads, up to `maxBytes` in all.
+
+Only the bytes are remembered, under their reference and SHA-256, so they can
+never go stale. Whether a Release may be used is not a file: the catalog still
+reads it on every call. A publication check always reads the store, and an
+answer other than the verified file is never remembered.
+
+Give one memory to every reader of a process. Reads that arrive together each
+read the store: a Worker request may not wait for another's read.
+
+#### Parameters
+
+| Parameter  | Type     |
+| ---------- | -------- |
+| `maxBytes` | `number` |
+
+#### Returns
+
+(`reader`) => [`ArtifactReader`](index.md#artifactreader)
 
 ---
 
@@ -1381,22 +1621,133 @@ which files are in use.
 
 #### Parameters
 
-| Parameter                              | Type                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `options`                              | \{ `database`: [`AppReleaseD1Database`](#appreleased1database); `bucket`: [`AppReleaseR2Bucket`](#appreleaser2bucket) & `object`; `assetPolicy`: \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \}; `now`: () => `number`; `limit`: `number`; \} |
-| `options.database`                     | [`AppReleaseD1Database`](#appreleased1database)                                                                                                                                                                                                                                                                   |
-| `options.bucket`                       | [`AppReleaseR2Bucket`](#appreleaser2bucket) & `object`                                                                                                                                                                                                                                                            |
-| `options.assetPolicy`                  | \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \}                                                                                                                                                                                                |
-| `options.assetPolicy.maxManifestBytes` | `number`                                                                                                                                                                                                                                                                                                          |
-| `options.assetPolicy.maxObjects`       | `number`                                                                                                                                                                                                                                                                                                          |
-| `options.assetPolicy.maxObjectBytes`   | `number`                                                                                                                                                                                                                                                                                                          |
-| `options.assetPolicy.maxTotalBytes`    | `number`                                                                                                                                                                                                                                                                                                          |
-| `options.now`                          | () => `number`                                                                                                                                                                                                                                                                                                    |
-| `options.limit`                        | `number`                                                                                                                                                                                                                                                                                                          |
+| Parameter                              | Type                                                                                                                                                                                                                                                                                                                                                                         | Description                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `options`                              | \{ `database`: [`AppReleaseD1Database`](#appreleased1database); `bucket`: [`AppReleaseR2Bucket`](#appreleaser2bucket) & `object`; `assetPolicy`: \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \}; `now`: () => `number`; `limit`: `number`; `removeRepository`: (`repository`) => `Promise`\<`void`\>; \} | -                                                                     |
+| `options.database`                     | [`AppReleaseD1Database`](#appreleased1database)                                                                                                                                                                                                                                                                                                                              | -                                                                     |
+| `options.bucket`                       | [`AppReleaseR2Bucket`](#appreleaser2bucket) & `object`                                                                                                                                                                                                                                                                                                                       | -                                                                     |
+| `options.assetPolicy`                  | \{ `maxManifestBytes`: `number`; `maxObjects`: `number`; `maxObjectBytes`: `number`; `maxTotalBytes`: `number`; \}                                                                                                                                                                                                                                                           | -                                                                     |
+| `options.assetPolicy.maxManifestBytes` | `number`                                                                                                                                                                                                                                                                                                                                                                     | -                                                                     |
+| `options.assetPolicy.maxObjects`       | `number`                                                                                                                                                                                                                                                                                                                                                                     | -                                                                     |
+| `options.assetPolicy.maxObjectBytes`   | `number`                                                                                                                                                                                                                                                                                                                                                                     | -                                                                     |
+| `options.assetPolicy.maxTotalBytes`    | `number`                                                                                                                                                                                                                                                                                                                                                                     | -                                                                     |
+| `options.now`                          | () => `number`                                                                                                                                                                                                                                                                                                                                                               | -                                                                     |
+| `options.limit`                        | `number`                                                                                                                                                                                                                                                                                                                                                                     | -                                                                     |
+| `options.removeRepository`             | (`repository`) => `Promise`\<`void`\>                                                                                                                                                                                                                                                                                                                                        | Delete a page's repository at its provider; one already gone is fine. |
 
 #### Returns
 
 `Promise`\<\{ `sites`: `number`; `files`: `number`; \}\>
+
+---
+
+### createD1PageTurns()
+
+```ts
+function createD1PageTurns(
+  database,
+  __namedParameters?,
+): <A>(size, move) => Promise<A>;
+```
+
+Bounds how much of large pages moves at the same time. A page over the bound
+waits, in order; a small one never does. The turns are kept in the database
+because a host runs this in several isolates that share no memory. A request
+that was cut off never says it is finished, so silence frees its place.
+
+#### Parameters
+
+| Parameter                     | Type                                                                                                              |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `database`                    | [`AppReleaseD1Database`](#appreleased1database)                                                                   |
+| `__namedParameters`           | \{ `limit?`: `number`; `small?`: `number`; `pollMs?`: `number`; `silentMs?`: `number`; `now?`: () => `number`; \} |
+| `__namedParameters.limit?`    | `number`                                                                                                          |
+| `__namedParameters.small?`    | `number`                                                                                                          |
+| `__namedParameters.pollMs?`   | `number`                                                                                                          |
+| `__namedParameters.silentMs?` | `number`                                                                                                          |
+| `__namedParameters.now?`      | () => `number`                                                                                                    |
+
+#### Returns
+
+\<`A`\>(`size`, `move`) => `Promise`\<`A`\>
+
+---
+
+### createD1PageViews()
+
+```ts
+function createD1PageViews(database): object;
+```
+
+Short-lived addresses for looking at one version of one page. An address holds
+two secrets: the label, which the network can see, and a token, which it cannot.
+Neither is kept, only their digests. A view is no permission by itself: whoever
+serves it asks for the member's rights again each time.
+
+#### Parameters
+
+| Parameter  | Type                                            |
+| ---------- | ----------------------------------------------- |
+| `database` | [`AppReleaseD1Database`](#appreleased1database) |
+
+#### Returns
+
+| Name      | Type                                                                                                                                           | Description                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `prune()` | (`now`) => `Promise`\<`void`\>                                                                                                                 | Forget every view that is over.                                                                  |
+| `open()`  | ( `viewer`, `page`, `now` ) => `Promise`\<\{ `label`: `string`; `token`: `string`; `expiresAt`: `number`; \}\>                                 | Open one version of a page for one App window, at an address of its own.                         |
+| `read()`  | ( `label`, `token`, `now` ) => `Promise`\< \| \{ `view`: [`PageView`](#pageview); `knowsToken`: `boolean`; \} \| `null`\>                      | An open view, and whether the caller also knows its token.                                       |
+| `renew()` | ( `label`, `viewer`, `siteId`, `now` ) => `Promise`\< \| `Readonly`\<\{ `version`: `number` \| `null`; `expiresAt`: `number`; \}\> \| `null`\> | Keep an open view open, under the same address. Null when it is not this window's own open view. |
+| `close()` | ( `label`, `viewer`, `siteId`, `now` ) => `Promise`\<`void`\>                                                                                  | End this window's own view; any other one stays.                                                 |
+
+---
+
+### eraseMemberSites()
+
+```ts
+function eraseMemberSites(
+  database,
+  memberId,
+  now,
+): AppReleaseD1PreparedStatement[];
+```
+
+Deletes every Site that only this person could open, in whichever Team, and
+their id on it. Run it once they are in no Team any more; the files follow seven
+days later, as for any deleted Site.
+
+#### Parameters
+
+| Parameter  | Type                                            |
+| ---------- | ----------------------------------------------- |
+| `database` | [`AppReleaseD1Database`](#appreleased1database) |
+| `memberId` | `string`                                        |
+| `now`      | `number`                                        |
+
+#### Returns
+
+[`AppReleaseD1PreparedStatement`](#appreleased1preparedstatement)[]
+
+---
+
+### countMemberSites()
+
+```ts
+function countMemberSites(database, memberId): Promise<number>;
+```
+
+How many Sites still name this person as the only one who may open them.
+
+#### Parameters
+
+| Parameter  | Type                                            |
+| ---------- | ----------------------------------------------- |
+| `database` | [`AppReleaseD1Database`](#appreleased1database) |
+| `memberId` | `string`                                        |
+
+#### Returns
+
+`Promise`\<`number`\>
 
 ---
 
@@ -1416,16 +1767,49 @@ Native reservation only. Releases and promotions still use the catalog owner.
 
 #### Returns
 
-| Name              | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Description                                                                                                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delivery()`      | (`input`) => `Effect`\< \| `Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `app_id`: [`AppId`](index.md#appid); `stable_route`: [`StableRoute`](index.md#stableroute); `publisher_team_id`: `string`; `site_name`: `string`; `site_revision`: `number`; `site_visibility`: `"private"` \| `"public"` \| `"unlisted"`; `release_id`: [`ReleaseId`](index.md#releaseid); `site_link_digest`: [`Sha256Digest`](index.md#sha256digest) \| `null`; \}\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                    | Current Site selection only; ordinary and historical App routes grant no Site access.                                                                                                         |
-| `owner()`         | (`label`) => `Effect`\< \| `Pick`\<`Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `app_id`: [`AppId`](index.md#appid); `stable_route`: [`StableRoute`](index.md#stableroute); `publisher_team_id`: `string`; `site_name`: `string`; `site_revision`: `number`; `site_visibility`: `"private"` \| `"public"` \| `"unlisted"`; `release_id`: [`ReleaseId`](index.md#releaseid); `site_link_digest`: [`Sha256Digest`](index.md#sha256digest) \| `null`; \}\>, `"app_id"` \| `"stable_route"` \| `"publisher_team_id"`\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\> | The Site an operator names by its address, whoever may open it now.                                                                                                                           |
-| `admitTraffic()`  | (`input`) => `Effect`\<`number` \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Count one visitor request for the Site's UTC day in a single statement and return the day's count. Null means `limit` is already spent and nothing was counted; a null `limit` always counts. |
-| `traffic()`       | (`siteIds`, `now`) => `Effect`\<`ReadonlyMap`\<`string`, `number`\>, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Page views counted on `now`'s UTC day for each Site, in one query; a Site with none is absent.                                                                                                |
-| `pruneTraffic()`  | (`now`, `keepDays`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Drop daily counts older than `keepDays` UTC days; billing never reads them.                                                                                                                   |
-| `read()`          | (`teamId`, `siteId`) => `Effect`\<[`SiteRecord`](#siterecord) \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | A Team-scoped administrative read; deleted names remain tombstones.                                                                                                                           |
-| `list()`          | (`teamId`) => `Effect`\<readonly [`SiteRecord`](#siterecord)[], [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Active reservations and published Sites, bounded by the native Team cap.                                                                                                                      |
-| `mutate()`        | (`input`) => `Effect`\<[`SiteRecord`](#siterecord), [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | CAS plus append-only receipt is one D1 transaction. Retries never reissue an old capability.                                                                                                  |
-| `checkCapacity()` | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Refuse a new Team/name before capture; reserve still enforces the cap atomically.                                                                                                             |
-| `completed()`     | (`input`) => `Effect`\< \| `Readonly`\<\{ `surface`: [`PublicSurface`](index.md#publicsurface); `releaseId`: [`ReleaseId`](index.md#releaseid); \}\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                     | Read a completed request without rereading Computer output or R2 objects.                                                                                                                     |
-| `reserve()`       | (`input`) => `Effect`\<`Readonly`\<\{ `surface`: [`PublicSurface`](index.md#publicsurface); `releaseId`: [`ReleaseId`](index.md#releaseid); \}\>, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                   | Atomically reserve a Team/name Surface and the request's immutable Release identity.                                                                                                          |
+| Name                 | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Description                                                                                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delivery()`         | (`input`) => `Effect`\< \| `Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `app_id`: [`AppId`](index.md#appid); `stable_route`: [`StableRoute`](index.md#stableroute); `publisher_team_id`: `string`; `site_name`: `string`; `site_revision`: `number`; `site_visibility`: `"private"` \| `"public"` \| `"member"` \| `"unlisted"`; `release_id`: [`ReleaseId`](index.md#releaseid); `site_link_digest`: [`Sha256Digest`](index.md#sha256digest) \| `null`; \}\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\> | Current Site selection only; ordinary and historical App routes grant no Site access.                                                                                                         |
+| `setTeamOffline()`   | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Take every Site of a Team offline, or bring them back. No Site, version or link changes: while the Team is offline no visitor is given any of them, whenever it was published.                |
+| `offlineSince()`     | (`teamId`) => `Effect`\<`number` \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Since when a Team's Sites are offline, or null while they are served.                                                                                                                         |
+| `promotions()`       | (`siteId`) => `Effect`\<`number`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | How many times a version of the Site went live.                                                                                                                                               |
+| `owner()`            | (`label`) => `Effect`\< \| \{ `app_id`: [`AppId`](index.md#appid); `publisher_team_id`: `string`; `stable_route`: [`StableRoute`](index.md#stableroute); `site_name`: `string`; `release_id`: [`ReleaseId`](index.md#releaseid) \| `null`; \} \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                       | The Site an operator names by its address, whoever may open it now.                                                                                                                           |
+| `admitTraffic()`     | (`input`) => `Effect`\<`number` \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Count one visitor request for the Site's UTC day in a single statement and return the day's count. Null means `limit` is already spent and nothing was counted; a null `limit` always counts. |
+| `traffic()`          | (`siteIds`, `now`) => `Effect`\<`ReadonlyMap`\<`string`, `number`\>, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                           | Page views counted on `now`'s UTC day for each Site, in one query; a Site with none is absent.                                                                                                |
+| `pruneTraffic()`     | (`now`, `keepDays`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Drop daily counts older than `keepDays` UTC days; billing never reads them.                                                                                                                   |
+| `read()`             | ( `teamId`, `siteId`, `asker` ) => `Effect`\<[`SiteRecord`](#siterecord) \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                            | The Team's Site as `asker` may see it; deleted names remain tombstones.                                                                                                                       |
+| `kept()`             | (`teamId`) => `Effect`\<readonly `Readonly`\<\{ `public_surface_id`: `string`; `site_member`: `string`; `made_at`: `number` \| `null`; `release_id`: [`ReleaseId`](index.md#releaseid) \| `null`; \}\>[], [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                      | Sites that only one member may open, for the host alone: whose they are, never what.                                                                                                          |
+| `list()`             | (`teamId`, `asker`) => `Effect`\<readonly [`SiteRecord`](#siterecord)[], [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                       | Active reservations and published Sites `asker` may see, bounded by the native Team cap.                                                                                                      |
+| `mutate()`           | (`input`) => `Effect`\<[`SiteRecord`](#siterecord), [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                            | CAS plus append-only receipt is one D1 transaction. Retries never reissue an old capability.                                                                                                  |
+| `checkCapacity()`    | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Refuse a new Team/name before capture; reserve still enforces the cap atomically.                                                                                                             |
+| `checkPublicPlace()` | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Refuse one more public Site: a new one, or one that fewer people can open now. A Site that is public already keeps its place. The writes that open a Site hold the same number.               |
+| `completed()`        | (`input`) => `Effect`\< \| `Readonly`\<\{ `surface`: [`PublicSurface`](index.md#publicsurface); `releaseId`: [`ReleaseId`](index.md#releaseid); \}\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                | Read a completed request without rereading Computer output or R2 objects.                                                                                                                     |
+| `reserve()`          | (`input`) => `Effect`\<`Readonly`\<\{ `surface`: [`PublicSurface`](index.md#publicsurface); `releaseId`: [`ReleaseId`](index.md#releaseid); \}\> & `Readonly`\<\{ `fresh`: `boolean`; \}\>, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                    | Atomically reserve a Team/name Surface and the request's immutable Release identity.                                                                                                          |
+
+---
+
+### createD1SiteVersions()
+
+```ts
+function createD1SiteVersions(database): object;
+```
+
+Reads of a Team's Site versions. The caller has already proven the Team.
+
+#### Parameters
+
+| Parameter  | Type                                            |
+| ---------- | ----------------------------------------------- |
+| `database` | [`AppReleaseD1Database`](#appreleased1database) |
+
+#### Returns
+
+| Name             | Type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Description                                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `version()`      | (`input`) => `Effect`\<[`SiteVersionSelection`](#siteversionselection) \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | One version, or the live one for a null number, in one read. Null when the Team has no such version, the Site is deleted, or its Release is withdrawn. |
+| `made()`         | (`siteId`, `releaseId`) => `Effect`\< \| `Readonly`\<\{ `number`: `number`; `title`: `string` \| `null`; \}\> \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | The version one publication made; null when its Release went live before versions were kept. Going back to it later made another one.                  |
+| `lastCommit()`   | (`siteId`) => `Effect`\<`string` \| `null`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | The commit of the newest version that has one; going back makes none.                                                                                  |
+| `versions()`     | ( `teamId`, `siteId`, `asker` ) => `Effect`\<readonly `Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `number`: `number`; `release_id`: [`ReleaseId`](index.md#releaseid); `went_back_to`: `number` \| `null`; `actor_kind`: `"member"` \| `"agent"`; `actor_id`: `string`; `title`: `string` \| `null`; `changed`: `string` \| `null`; `agent_id`: `string` \| `null`; `session_id`: `string` \| `null`; `created_at`: `number`; `kind`: [`SiteVersionKind`](#siteversionkind); \}\>[], [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                | Every version of one Site, newest first.                                                                                                               |
+| `overview()`     | (`teamId`) => `Effect`\<`Readonly`\<\{ `versions`: readonly `Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `number`: `number`; `release_id`: [`ReleaseId`](index.md#releaseid); `went_back_to`: `number` \| `null`; `actor_kind`: `"member"` \| `"agent"`; `actor_id`: `string`; `title`: `string` \| `null`; `changed`: `string` \| `null`; `agent_id`: `string` \| `null`; `session_id`: `string` \| `null`; `created_at`: `number`; `kind`: [`SiteVersionKind`](#siteversionkind); \}\>[]; `updates`: readonly `Readonly`\<\{ `public_surface_id`: [`PublicSurfaceId`](index.md#publicsurfaceid); `actor_kind`: `"member"` \| `"agent"`; `actor_id`: `string`; `started_at`: `number`; `failure`: `string` \| `null`; \}\>[]; \}\>, [`SitePublicationError`](publisher.md#sitepublicationerror)\> | First and newest version of each of the Team's Sites, and what is not live.                                                                            |
+| `updating()`     | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | A publication started; the live version stays until it is done.                                                                                        |
+| `updateFailed()` | (`input`) => `Effect`\<`void`, [`SitePublicationError`](publisher.md#sitepublicationerror)\>                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | It stopped, and why. A newer attempt's record is left alone.                                                                                           |

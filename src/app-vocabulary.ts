@@ -1,7 +1,8 @@
 import type { AppDeclaredGill } from "@fungi.computer/gills";
 /**
  * Roles a user may assign to an App: the shell routes "open my inbox", file
- * navigation, media and Session conversations to the App the Team chose.
+ * navigation, media, Session conversations and published pages to the App the
+ * Team chose.
  * `shell` selects the approved full-access shell for the Team.
  * Extend this list here; the Hub role projection then requires the new role.
  * A role's intent and payload wire format lives in `@fungi.computer/agar/roles`.
@@ -13,6 +14,8 @@ export const appRoles = [
   "media",
   "sessions",
   "terminal",
+  "pages",
+  "settings",
 ] as const;
 /** One assignable App role. */
 export type AppRole = (typeof appRoles)[number];
@@ -67,6 +70,8 @@ export function resolveAppRoles(
     media: resolve("media"),
     sessions: resolve("sessions"),
     terminal: resolve("terminal"),
+    pages: resolve("pages"),
+    settings: resolve("settings"),
   } satisfies Record<AppRole, EffectiveAppRole>;
 }
 
@@ -92,16 +97,19 @@ export const appCapabilityIds = [
   "computer.writeFile",
   "computer.execute",
   "computer.create",
+  "computer.manage",
   "llm.generation",
   "media.generation",
   "media.share",
   "games:servers",
   "git.repository",
   "apps.open",
+  "apps.fork",
   "apps.call",
   "app.storage",
   "app.events.emit",
   "team.shell",
+  "team.settings",
   "marketplace.browse",
   "marketplace.purchase",
   "workflow.run",
@@ -111,6 +119,8 @@ export const appCapabilityIds = [
   "channels.read",
   "channels.personal.manage",
   "billing.read",
+  "pages.read",
+  "pages.manage",
 ] as const;
 /**
  * What Full access means for a method that requires this capability: `auto`
@@ -137,16 +147,19 @@ export const appCapabilityFullAccess = {
   "computer.writeFile": "auto",
   "computer.execute": "auto",
   "computer.create": "human",
+  "computer.manage": "human",
   "llm.generation": "auto",
   "media.generation": "auto",
   "media.share": "human",
   "games:servers": "human",
   "git.repository": "auto",
   "apps.open": "auto",
+  "apps.fork": "human",
   "apps.call": "human",
   "app.storage": "auto",
   "app.events.emit": "auto",
   "team.shell": "human",
+  "team.settings": "human",
   "marketplace.browse": "auto",
   "marketplace.purchase": "human",
   "workflow.run": "auto",
@@ -156,6 +169,8 @@ export const appCapabilityFullAccess = {
   "channels.read": "auto",
   "channels.personal.manage": "human",
   "billing.read": "auto",
+  "pages.read": "auto",
+  "pages.manage": "human",
 } as const satisfies Record<
   (typeof appCapabilityIds)[number],
   "auto" | "human"
@@ -169,6 +184,23 @@ export function requiresHumanApproval(
     (capability) => appCapabilityFullAccess[capability] === "human",
   );
 }
+
+/**
+ * Capabilities that reach the whole Team. Only a Team owner may approve one, or
+ * change the code of an App that holds one.
+ */
+export const ownerApprovedCapabilities = [
+  "team.shell",
+  "team.settings",
+] as const satisfies readonly (typeof appCapabilityIds)[number][];
+/** One capability only a Team owner may approve. */
+export type OwnerApprovedCapability =
+  (typeof ownerApprovedCapabilities)[number];
+/** Whether only a Team owner may approve this capability. */
+export const isOwnerApprovedCapability = (
+  capability: string,
+): capability is OwnerApprovedCapability =>
+  ownerApprovedCapabilities.some((owned) => owned === capability);
 
 /** One requestable host capability id. */
 export type AppCapabilityId = (typeof appCapabilityIds)[number];
@@ -223,6 +255,8 @@ export type AppApi = Readonly<{
         precheck?: string | undefined;
         /** The one read the Hub starts when this App's shell lease is prepared. */
         firstRead?: true | undefined;
+        /** The author's promise that this write may run beside the App's other calls. */
+        runsBeside?: true | undefined;
         /** Finished calls read as a person-facing row projected by the App's hidden `present` method. */
         present?: Readonly<{ verb: string }> | undefined;
       }>
@@ -315,6 +349,17 @@ export type AppDeclaration = Readonly<{
   handlers: readonly AppHandler[];
   /** Host-delivered lifecycle facts requested by this Release; never method names. */
   receives?: readonly "git.push"[] | undefined;
+  /**
+   * Received facts the App handles beside its other calls instead of alone.
+   *
+   * This is the author's promise, which no host can check: every write on that
+   * path leaves the App's data valid for a reader, the result is stored in one
+   * transaction that refuses when something it was built on has moved, and the
+   * same fact handled twice counts once. Nothing about one call may be kept in
+   * a module variable. A false promise mixes up this App's own data. A call can
+   * also end without an answer after it has saved.
+   */
+  runsBeside?: readonly "git.push"[] | undefined;
   icon?: string;
   roles: readonly AppRole[];
   /** Bounded, digest-covered keys for this installation’s own data. */
@@ -348,6 +393,7 @@ export const isEmptyAppDeclaration = (declaration: AppDeclaration): boolean =>
   (declaration.calls?.length ?? 0) === 0 &&
   declaration.handlers.length === 0 &&
   (declaration.receives?.length ?? 0) === 0 &&
+  (declaration.runsBeside?.length ?? 0) === 0 &&
   declaration.roles.length === 0 &&
   declaration.icon === undefined &&
   declaration.guidance === undefined &&

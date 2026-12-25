@@ -15,6 +15,7 @@ import {
   AppReleaseReleaseAbsentError,
   AppReleaseTransitionReleaseRevokedError,
   AppReleaseTransitionReleaseUnverifiedError,
+  type ImmutableArtifactBytes,
   type VerifiedAppArtifactReference,
 } from "./internal/app-release-contract.js";
 import {
@@ -25,6 +26,7 @@ import {
   type AssetBuildPolicy,
   type BuildAsset,
 } from "./assets.js";
+import { createByteMemory } from "./internal/byte-memory.js";
 
 /** Native R2 metadata: checksums are validated by R2, not custom metadata claims. */
 export type AssetR2Object = {
@@ -42,6 +44,19 @@ export type AssetR2Bucket = {
   ): Promise<
     (AssetR2Object & { readonly body: ReadableStream<Uint8Array> }) | null
   >;
+};
+
+type HtmlElement = Readonly<{
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+}>;
+/** The part of the runtime's own HTML parser used here. */
+declare const HTMLRewriter: new () => {
+  on(
+    selector: string,
+    handlers: Readonly<{ element: (element: HtmlElement) => void }>,
+  ): void;
+  transform(response: Response): Response;
 };
 
 /** A missing referenced object is an unavailable build, never an unknown-path 404. */
@@ -72,17 +87,45 @@ function sha256Digest(hash: ArrayBuffer): string {
   return `sha256:${hex}`;
 }
 
-/** Verify every reference with bounded sequential native metadata reads. */
+/** How many stored files are looked at side by side; each look is a trip to the store. */
+const objectChecksAtOnce = 16;
+
+/**
+ * Look at every stored object of a build, side by side and in order. The first
+ * refusal is the answer, and no further object is looked at after it.
+ */
+export function checkStoredObjects<Item, Checked>(
+  items: readonly Item[],
+  check: (item: Item) => Promise<Checked>,
+): Promise<Checked[]> {
+  return Effect.runPromise(
+    Effect.forEach(
+      items,
+      (item) =>
+        // A look under way ends before the refusal is given, so nothing still
+        // reaches for the store after the caller has its answer.
+        Effect.uninterruptible(
+          Effect.tryPromise({
+            try: () => check(item),
+            catch: (cause) => cause,
+          }),
+        ),
+      { concurrency: objectChecksAtOnce },
+    ),
+  );
+}
+
+/** Verify every reference with bounded native metadata reads. */
 export async function verifyAssetBuildObjects(
   bytes: Uint8Array,
   bucket: Pick<AssetR2Bucket, "head">,
   policy: AssetBuildPolicy,
 ): Promise<void> {
   const build = decodeAssetBuild(bytes, policy);
-  for (const asset of build.assets) {
+  await checkStoredObjects(build.assets, async (asset) => {
     if (!matchesAssetObject(asset, await bucket.head(asset.artifactRef)))
       throw new AssetBuildUnavailableError();
-  }
+  });
 }
 
 /**
@@ -141,25 +184,7 @@ export type EligibleAssetBuilds = (
 export function createEligibleAssetBuilds(
   rememberedBytes: number,
 ): EligibleAssetBuilds {
-  const remembered = new Map<
-    string,
-    Readonly<{ build: AssetBuild; byteLength: number }>
-  >();
-  let held = 0;
-  const forget = (key: string) => {
-    held -= remembered.get(key)?.byteLength ?? 0;
-    remembered.delete(key);
-  };
-  const remember = (key: string, build: AssetBuild, byteLength: number) => {
-    forget(key);
-    if (byteLength > rememberedBytes) return;
-    remembered.set(key, { build, byteLength });
-    held += byteLength;
-    for (const oldest of remembered.keys()) {
-      if (held <= rememberedBytes) break;
-      forget(oldest);
-    }
-  };
+  const lists = createByteMemory<AssetBuild>(rememberedBytes);
   return async ({ catalog, releaseId, bucket, policy }) => {
     const eligible = () =>
       Effect.runPromise(
@@ -182,13 +207,10 @@ export function createEligibleAssetBuilds(
       policy.maxObjectBytes,
       policy.maxTotalBytes,
     ]);
-    const known = remembered.get(key);
-    if (known !== undefined) {
-      remember(key, known.build, known.byteLength);
-      return { release, build: known.build };
-    }
+    const known = lists.recall(key);
+    if (known !== undefined) return { release, build: known };
     const build = await readAssetBuild(ui, bucket, policy);
-    remember(key, build, ui.byteLength);
+    lists.remember(key, build, ui.byteLength);
     // The read took time in which the Release may have been revoked.
     return (await eligible()) === null ? null : { release, build };
   };
@@ -266,6 +288,88 @@ export async function readPublicAssetBuild(options: {
     allowRelativeMount: true,
     cachePublicChunks: true,
   });
+}
+
+/**
+ * Serve an App at its own address. The page is answered there and its files in
+ * their version's folder, so an open page never mixes two versions. Nothing
+ * the address itself answers is kept by a cache.
+ */
+export async function readPublicAppAddress(options: {
+  stableRoute: StableRoute;
+  /** The version the address shows now, with its verified file list. */
+  selected: Readonly<{ releaseId: ReleaseId; bytes: ImmutableArtifactBytes }>;
+  bucket: AssetR2Bucket;
+  policy: AssetBuildPolicy;
+  request: Request;
+}): Promise<Response> {
+  const { stableRoute, selected, request } = options;
+  const build = decodeAssetBuild(selected.bytes.copy(), options.policy);
+  const versionBase = publicAssetBase(stableRoute, selected.releaseId);
+  if (build.base !== "./" && build.base !== versionBase)
+    throw new AssetBuildUnavailableError();
+  const base = `${stableRoute}/`;
+  const files = new Set(
+    build.assets.flatMap(({ path, contentType }) =>
+      contentType.startsWith("text/html") ? [] : [path.slice(1)],
+    ),
+  );
+  /** Where a file of this version is; null for a page or another address. */
+  const versionFile = (address: string): string | null => {
+    const root = new URL(base, request.url);
+    const target = new URL(address, root);
+    if (!target.href.startsWith(root.href)) return null;
+    const path = fileName(target.pathname.slice(base.length));
+    return path !== null && files.has(path)
+      ? versionBase +
+          path.split("/").map(encodeURIComponent).join("/") +
+          target.search
+      : null;
+  };
+  // A script that asks for a file by a relative address, while the page runs.
+  const location = versionFile(request.url);
+  if (location !== null)
+    return new Response(null, {
+      status: 307,
+      headers: { Location: location, "Cache-Control": "no-store" },
+    });
+  const response = await serveAssetBuild(
+    { ...build, base: "./" },
+    { ...options, expectedBase: base, allowRelativeMount: true },
+  );
+  response.headers.set("Cache-Control", "no-store");
+  // It names the page as it was built, not as it is answered here.
+  response.headers.delete("ETag");
+  if (
+    response.status !== 200 ||
+    request.method === "HEAD" ||
+    !response.headers.get("Content-Type")?.startsWith("text/html")
+  )
+    return response;
+  // The page names its files from its own folder, wherever it was opened.
+  const rewriter = new HTMLRewriter();
+  for (const name of ["src", "href"])
+    rewriter.on(`[${name}]`, {
+      element(element) {
+        const address = element.getAttribute(name);
+        const file =
+          address !== null && URL.canParse(address, request.url)
+            ? versionFile(address)
+            : null;
+        if (file !== null) element.setAttribute(name, file);
+      },
+    });
+  return rewriter.transform(response);
+}
+
+/** The name an address writes in URL form; null when it isn't valid. */
+function fileName(encoded: string): string | null {
+  try {
+    return decodeURIComponent(encoded);
+  } catch (cause) {
+    if (cause instanceof URIError) return null;
+    throw cause;
+  }
 }
 
 async function serveAssetBuild(

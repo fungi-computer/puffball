@@ -66,12 +66,22 @@ const method = Schema.Struct({
     }),
   ),
   effect: Schema.Literals(["read", "write", "external"]),
+  /** The author's promise that this write may run beside the App's other calls. */
+  runsBeside: Schema.optional(Schema.Literal(true)),
   requires: Schema.Array(Schema.Literals(appCapabilityIds)).pipe(
     Schema.check(
       Schema.makeFilter((values) => new Set(values).size === values.length),
     ),
   ),
-});
+}).pipe(
+  Schema.check(
+    Schema.makeFilter(
+      ({ effect, runsBeside }) =>
+        runsBeside === undefined || effect === "write",
+      { message: "Only an App write declares that it runs beside others" },
+    ),
+  ),
+);
 
 /** The build-generated, digest-covered method and event catalog; it grants no authority. */
 export const appApiSchema: Schema.Codec<AppApi> = Schema.Struct({

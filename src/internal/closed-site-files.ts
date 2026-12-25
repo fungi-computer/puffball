@@ -46,20 +46,20 @@ const siteRow = Schema.Struct({
 });
 type ClosedSite = Schema.Schema.Type<typeof siteRow>;
 
-/** Put a Site's files on the list once it is deleted; runs in the same transaction. */
+/** Put the files of these Sites on the list once they are deleted; runs in the same transaction. */
 export const closeSiteFiles = (
   database: AppReleaseD1Database,
-  siteId: string,
+  sites: Readonly<{ sql: string; values: readonly string[] }>,
   now: number,
 ) =>
   database
     .prepare(
       `INSERT INTO app_release_closed_site_files(public_surface_id,app_id,team_id,due_at,state)
        SELECT public_surface_id,app_id,publisher_team_id,?,'waiting' FROM app_release_public_surfaces
-       WHERE public_surface_id=? AND site_name IS NOT NULL AND site_deleted=1
+       WHERE public_surface_id IN (${sites.sql}) AND site_name IS NOT NULL AND site_deleted=1
        ON CONFLICT DO NOTHING`,
     )
-    .bind(now + keptMs, siteId);
+    .bind(now + keptMs, ...sites.values);
 
 /**
  * Keep every file of a Team while one of its versions is being published. Two
@@ -116,6 +116,8 @@ export async function removeClosedSiteFiles(options: {
   assetPolicy: AssetBuildPolicy;
   now: () => number;
   limit: number;
+  /** Delete a page's repository at its provider; one already gone is fine. */
+  removeRepository: (repository: string) => Promise<void>;
 }): Promise<{ sites: number; files: number }> {
   const { database, bucket, now } = options;
   const references = createCatalogReferences(
@@ -190,6 +192,12 @@ export async function removeClosedSiteFiles(options: {
       if (now() >= until)
         throw new Error("Reading which files a deleted Site has took too long");
       let files = 0;
+      const repository = await database
+        .prepare(
+          "SELECT repository_name FROM publisher_artifacts_repositories WHERE repository_name=? UNION SELECT repository_name FROM publisher_artifacts_repositories_pending WHERE repository_name=?",
+        )
+        .bind(site.app_id, site.app_id)
+        .first();
       // From here on its versions no longer have all their files.
       await update(site, token, "removed_to=coalesce(removed_to,'')");
       while (files < unused.length) {
@@ -205,6 +213,19 @@ export async function removeClosedSiteFiles(options: {
         await bucket.delete(batch.map(({ key }) => key));
         await update(site, token, "removed_to=?", batch.at(-1)?.place ?? "");
         files += batch.length;
+      }
+      if (repository !== null) {
+        await options.removeRepository(site.app_id);
+        await database.batch(
+          [
+            "publisher_artifacts_repositories_pending",
+            "publisher_artifacts_repositories",
+          ].map((table) =>
+            database
+              .prepare(`DELETE FROM ${table} WHERE repository_name=?`)
+              .bind(site.app_id),
+          ),
+        );
       }
       await update(
         site,

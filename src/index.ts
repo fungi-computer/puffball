@@ -35,6 +35,8 @@ export {
   emptyAppDeclaration,
   appCapabilityFullAccess,
   isEmptyAppDeclaration,
+  isOwnerApprovedCapability,
+  ownerApprovedCapabilities,
   requiresHumanApproval,
 } from "./app-vocabulary.js";
 export type {
@@ -47,6 +49,7 @@ export type {
   AppRole,
   AppStorageScope,
   AppStorageKey,
+  OwnerApprovedCapability,
 } from "./app-vocabulary.js";
 
 /** Structural subset of one canonical decoder result. */

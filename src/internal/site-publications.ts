@@ -13,10 +13,8 @@ import {
 import {
   appIdentityCodec,
   appReleaseIdentityCodec,
-  sha256DigestSchema,
 } from "./app-release-schema.js";
 import {
-  publicSurfaceIdSchema,
   appIdSchema,
   stableRouteSchema,
   releaseIdSchema,
@@ -26,6 +24,17 @@ import {
   siteOpenedNotice,
   siteTrafficDay,
 } from "../site-publication.js";
+import {
+  siteVersionStatements,
+  type SiteVersionDetails,
+} from "./site-versions.js";
+import {
+  siteAudienceSchema,
+  siteAudienceSql,
+  siteDeliverySchema,
+  siteOpensForSql,
+  type SiteDelivery,
+} from "./site-delivery.js";
 import { closeSiteFiles } from "./closed-site-files.js";
 import { insertPublicSurfaceSql } from "./public-route-sql.js";
 import { publicRouteKey } from "../public-route-policy.js";
@@ -37,36 +46,17 @@ import type {
   Sha256Digest,
 } from "./app-release-contract.js";
 
-const deliverySchema = Schema.Struct({
-  public_surface_id: publicSurfaceIdSchema,
-  app_id: appIdSchema,
-  stable_route: stableRouteSchema,
-  publisher_team_id: Schema.String,
-  site_name: Schema.String,
-  site_revision: Schema.Number,
-  site_visibility: Schema.Literals(["public", "unlisted", "private"]),
-  release_id: releaseIdSchema,
-  site_link_digest: Schema.NullOr(sha256DigestSchema),
-});
 const ownerSchema = Schema.Struct({
   app_id: appIdSchema,
   publisher_team_id: Schema.String,
   stable_route: stableRouteSchema,
+  site_name: Schema.String,
+  release_id: Schema.NullOr(releaseIdSchema),
 });
-/** One current, eligible Site selection, read in one native snapshot. */
-export type SiteDelivery = Readonly<{
-  public_surface_id: PublicSurface["publicSurfaceId"];
-  app_id: PublicSurface["appId"];
-  stable_route: PublicSurface["stableRoute"];
-  publisher_team_id: string;
-  site_name: string;
-  site_revision: number;
-  site_visibility: "public" | "unlisted" | "private";
-  release_id: ReleaseId;
-  site_link_digest: Sha256Digest | null;
-}>;
+/** What an operator needs to know about a Site someone reported. */
+type SiteOwner = Schema.Schema.Type<typeof ownerSchema>;
 const siteRecordSchema = Schema.Struct({
-  ...deliverySchema.fields,
+  ...siteDeliverySchema.fields,
   release_id: Schema.NullOr(releaseIdSchema),
   site_deleted: Schema.Literals([0, 1]),
   site_link_sealed: Schema.NullOr(Schema.String),
@@ -78,14 +68,37 @@ export type SiteRecord = Omit<SiteDelivery, "release_id"> &
     site_deleted: 0 | 1;
     site_link_sealed: string | null;
   }>;
+/** The Release a Site serves now, or null when it serves none. */
+const liveReleaseSql = `(SELECT CASE WHEN EXISTS(SELECT 1 FROM app_release_selection_ready e WHERE e.public_surface_id=s.public_surface_id AND e.release_id=t.release_id) THEN t.release_id ELSE NULL END FROM app_release_transitions t WHERE t.public_surface_id=s.public_surface_id
+   AND t.operation_kind IN ('promotion','rollback') ORDER BY t.sequence DESC LIMIT 1)`;
 const readSiteSql = `SELECT s.public_surface_id,s.app_id,s.stable_route,s.publisher_team_id,s.site_name,
-  s.site_revision,s.site_visibility,s.site_deleted,s.site_link_digest,s.site_link_sealed,
-  (SELECT CASE WHEN EXISTS(SELECT 1 FROM app_release_selection_ready e WHERE e.public_surface_id=s.public_surface_id AND e.release_id=t.release_id) THEN t.release_id ELSE NULL END FROM app_release_transitions t WHERE t.public_surface_id=s.public_surface_id
-   AND t.operation_kind IN ('promotion','rollback') ORDER BY t.sequence DESC LIMIT 1) AS release_id
+  s.site_revision,${siteAudienceSql("s")} AS site_visibility,s.site_deleted,s.site_link_digest,s.site_link_sealed,
+  ${liveReleaseSql} AS release_id
   FROM app_release_public_surfaces s WHERE s.site_name IS NOT NULL`;
+
+const keptSiteSchema = Schema.Struct({
+  public_surface_id: Schema.String,
+  site_member: Schema.String,
+  made_at: Schema.NullOr(Schema.Number),
+  release_id: Schema.NullOr(releaseIdSchema),
+});
+/** One member's own Site, without its name or title. */
+export type KeptSite = Readonly<{
+  public_surface_id: string;
+  site_member: string;
+  /** Null for a Site from before versions. */
+  made_at: number | null;
+  /** The version it serves now, for an operator to withdraw; null for none. */
+  release_id: ReleaseId | null;
+}>;
 
 const overLimit = (total: number, limit: number | null) =>
   limit !== null && total >= limit;
+
+/** The Team's Sites that anyone can open now; `?` is the Team. */
+const publicSitesSql = `(SELECT count(*) FROM app_release_public_surfaces o WHERE o.publisher_team_id=?
+  AND o.site_name IS NOT NULL AND o.site_deleted=0 AND o.site_visibility='public'
+  AND EXISTS(SELECT 1 FROM app_release_route_claims c WHERE c.public_surface_id=o.public_surface_id AND c.state='held'))`;
 
 /** Site Surface and immutable Release identity reserved by a request. */
 export type SitePublicationReservation = Readonly<{
@@ -110,6 +123,12 @@ const surfaceOf = (
 /** A deleted Site keeps its name, so an old link never opens someone's new one. */
 const nameClosed = () =>
   new SitePublicationError({ code: "denied", reason: "site_name_closed" });
+/** One member's Site is not another's to publish over, nor to hear more about. */
+const nameTaken = (name: string) =>
+  new SitePublicationError({
+    code: "denied",
+    detail: `This Team already uses the name ${name} for a page you can't open. Publish under another name.`,
+  });
 const failure = (cause: unknown) => {
   if (cause instanceof SitePublicationError) return cause;
   reportFailure("sites.catalog", cause);
@@ -126,46 +145,67 @@ export type SitePromotion = Readonly<{
   requestDigest: Sha256Digest;
   /** What the publication saw when it started. */
   seen: SiteDelivery["site_visibility"];
-  visibility: SiteDelivery["site_visibility"];
+  /** Null keeps who may open it, and its link, as they are at that moment. */
+  visibility: Exclude<SiteDelivery["site_visibility"], "member"> | null;
+  /** Whom the publication is for: it may not reach a page someone else keeps. */
+  asker: string | null;
+  /** How many Sites of the Team may be public; null when no number holds. */
+  publicSiteLimit: number | null;
   /** Used only when the Site isn't unlisted yet; a shared link never changes. */
   link: { digest: Sha256Digest; sealed: string } | null;
+  /** What this publication's numbered version says about itself. */
+  version: SiteVersionDetails;
+  /** The publication's own request, whose unfinished update ends here. */
+  publicationId: string;
 }>;
 
 /**
  * Puts a Site's visibility in the same transaction as its promotion, so a
  * version is never served to more people than its publication asked for. A
  * publication may close the Site, or open it from the visibility it saw; it
- * can't undo someone else's closing.
+ * can't undo someone else's closing. One that asked for nothing changes nothing.
  */
 export function sitePromotionStatements(
   database: AppReleaseD1Database,
   site: SitePromotion,
 ) {
-  const visibilities = ["public", "unlisted", "private"] as const;
-  const from = visibilities.filter(
+  const from = siteAudienceSchema.literals.filter(
     (now) =>
-      now === site.seen || siteOpenedNotice(now, site.visibility) === undefined,
+      site.visibility === null ||
+      now === site.seen ||
+      siteOpenedNotice(now, site.visibility) === undefined,
   );
   const promoted =
     "EXISTS(SELECT 1 FROM app_release_transitions WHERE transition_id=? AND public_surface_id=?)";
   return {
     /** Joins the promotion's own conditions, where `e` is the selected Surface. */
     guard: {
-      sql: `AND EXISTS(SELECT 1 FROM app_release_public_surfaces site WHERE site.public_surface_id=e.public_surface_id
-        AND site.publisher_team_id=? AND site.site_visibility IN (SELECT value FROM json_each(?)))`,
-      values: [site.teamId, JSON.stringify(from)],
+      sql: `AND EXISTS(SELECT 1 FROM app_release_public_surfaces s WHERE s.public_surface_id=e.public_surface_id
+        AND s.publisher_team_id=? AND ${siteAudienceSql("s")} IN (SELECT value FROM json_each(?)) AND ${siteOpensForSql}
+        AND ((e.already_held=1 AND s.site_visibility='public') OR ${publicSitesSql}<?))`,
+      values: [
+        site.teamId,
+        JSON.stringify(from),
+        site.asker,
+        site.teamId,
+        // Only a public Site takes one of the places.
+        (site.visibility === "public" ? site.publicSiteLimit : null) ??
+          Number.MAX_SAFE_INTEGER,
+      ],
     },
-    /** Run after the promotion; both do nothing unless it was written. */
+    /** Run after the promotion; they do nothing unless it was written. */
     follow: (transitionId: AppTransitionId) => [
       database
         .prepare(
-          `UPDATE app_release_public_surfaces SET site_visibility=?,
-            site_link_digest=CASE WHEN ?<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_digest ELSE ? END,
-            site_link_sealed=CASE WHEN ?<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_sealed ELSE ? END,
+          `UPDATE app_release_public_surfaces SET site_visibility=COALESCE(?,site_visibility),
+            site_member=CASE WHEN ? IS NULL THEN site_member ELSE NULL END,
+            site_link_digest=CASE WHEN COALESCE(?,site_visibility)<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_digest ELSE ? END,
+            site_link_sealed=CASE WHEN COALESCE(?,site_visibility)<>'unlisted' THEN NULL WHEN site_visibility='unlisted' THEN site_link_sealed ELSE ? END,
             site_revision=site_revision+1,site_last_request=?
           WHERE public_surface_id=? AND publisher_team_id=? AND ${promoted}`,
         )
         .bind(
+          site.visibility,
           site.visibility,
           site.visibility,
           site.link?.digest ?? null,
@@ -191,8 +231,60 @@ export function sitePromotionStatements(
           transitionId,
           site.siteId,
         ),
+      ...siteVersionStatements(
+        database,
+        site.siteId,
+        site.publicationId,
+        site.version,
+        transitionId,
+      ),
     ],
   };
+}
+
+/** Written over the member of a deleted Site: null would make it the Team's. */
+const erasedMember = "erased";
+
+/**
+ * Deletes every Site that only this person could open, in whichever Team, and
+ * their id on it. Run it once they are in no Team any more; the files follow
+ * seven days later, as for any deleted Site.
+ */
+export const eraseMemberSites = (
+  database: AppReleaseD1Database,
+  memberId: string,
+  now: number,
+) => {
+  const theirs =
+    "SELECT public_surface_id FROM app_release_public_surfaces WHERE site_member=?";
+  return [
+    database
+      .prepare(
+        `UPDATE app_release_public_surfaces SET site_deleted=1,site_revision=site_revision+1 WHERE public_surface_id IN (${theirs}) AND site_deleted=0`,
+      )
+      .bind(memberId),
+    closeSiteFiles(database, { sql: theirs, values: [memberId] }, now),
+    database
+      .prepare(
+        "UPDATE app_release_public_surfaces SET site_member=? WHERE site_member=?",
+      )
+      .bind(erasedMember, memberId),
+  ];
+};
+
+/** How many Sites still name this person as the only one who may open them. */
+export async function countMemberSites(
+  database: AppReleaseD1Database,
+  memberId: string,
+): Promise<number> {
+  const row = await database
+    .prepare(
+      "SELECT count(*) AS sites FROM app_release_public_surfaces WHERE site_member=?",
+    )
+    .bind(memberId)
+    .first();
+  return Schema.decodeUnknownSync(Schema.Struct({ sites: Schema.Number }))(row)
+    .sites;
 }
 
 /** The readable label is stored as the route, the secret one only as a digest. */
@@ -201,22 +293,35 @@ const labelKeys = (label: string) => [
   `sha256:${createHash("sha256").update(label).digest("hex")}`,
 ];
 
+/** How a request names a Site: by its address, its id, or for one member. */
+export type SiteLookup =
+  | Readonly<{ kind: "host"; label: string }>
+  | Readonly<{ kind: "surface"; siteId: string }>
+  | Readonly<{ kind: "private"; label: string; asker: string }>;
+function deliveryKeys(input: SiteLookup): readonly string[] {
+  switch (input.kind) {
+    case "surface":
+      return [input.siteId];
+    case "host":
+      return labelKeys(input.label);
+    case "private":
+      return [`/${input.label}`, input.asker];
+  }
+}
+
 /** Native reservation only. Releases and promotions still use the catalog owner. */
 export function createD1SitePublications(database: AppReleaseD1Database) {
   return {
     /** Current Site selection only; ordinary and historical App routes grant no Site access. */
     delivery(
-      input:
-        | { kind: "host"; label: string }
-        | { kind: "surface"; siteId: string }
-        | { kind: "private"; label: string },
+      input: SiteLookup,
     ): Effect.Effect<SiteDelivery | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
           const clauses = {
             // Only after the caller checked who asks.
-            private: "s.stable_route=? AND s.site_visibility='private'",
+            private: `s.stable_route=? AND s.site_visibility='private' AND ${siteOpensForSql}`,
             // App Invocation re-admits a host-selected Site by identity and revision.
             surface: "s.public_surface_id=?",
             // The readable label opens a public Site; only the secret one, kept
@@ -224,47 +329,107 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             host: `((s.stable_route=? AND s.site_visibility='public')
               OR (s.site_link_digest=? AND s.site_visibility='unlisted'))`,
           };
-          const keys =
-            input.kind === "surface"
-              ? [input.siteId]
-              : labelKeys(input.label).slice(0, input.kind === "host" ? 2 : 1);
           const match = clauses[input.kind];
           const row = await database
             .prepare(
               `SELECT s.public_surface_id,s.app_id,s.stable_route,s.publisher_team_id,
-            s.site_name,s.site_revision,s.site_visibility,s.site_link_digest,t.release_id
+            s.site_name,s.site_revision,${siteAudienceSql("s")} AS site_visibility,s.site_link_digest,t.release_id
             FROM app_release_public_surfaces s
             JOIN app_release_route_claims c ON c.public_surface_id=s.public_surface_id AND c.state='held'
             JOIN app_release_transitions t ON t.public_surface_id=s.public_surface_id AND t.operation_kind IN ('promotion','rollback')
               AND t.sequence=(SELECT MAX(latest.sequence) FROM app_release_transitions latest WHERE latest.public_surface_id=s.public_surface_id AND latest.operation_kind IN ('promotion','rollback'))
             JOIN app_release_selection_ready e ON e.public_surface_id=s.public_surface_id AND e.release_id=t.release_id
-            WHERE ${match} AND s.site_name IS NOT NULL AND s.site_deleted=0`,
+            WHERE ${match} AND s.site_name IS NOT NULL AND s.site_deleted=0
+              AND NOT EXISTS(SELECT 1 FROM app_release_offline_teams o WHERE o.team_id=s.publisher_team_id)`,
             )
-            .bind(...keys)
+            .bind(...deliveryKeys(input))
             .first();
           return row === null
             ? null
-            : Schema.decodeUnknownSync(deliverySchema)(row);
+            : Schema.decodeUnknownSync(siteDeliverySchema)(row);
+        },
+      });
+    },
+    /**
+     * Take every Site of a Team offline, or bring them back. No Site, version or
+     * link changes: while the Team is offline no visitor is given any of them,
+     * whenever it was published.
+     */
+    setTeamOffline(input: {
+      teamId: string;
+      offline: boolean;
+      now: number;
+    }): Effect.Effect<void, SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          await (
+            input.offline
+              ? database
+                  .prepare(
+                    "INSERT INTO app_release_offline_teams(team_id,since) VALUES(?,?) ON CONFLICT(team_id) DO NOTHING",
+                  )
+                  .bind(input.teamId, input.now)
+              : database
+                  .prepare(
+                    "DELETE FROM app_release_offline_teams WHERE team_id=?",
+                  )
+                  .bind(input.teamId)
+          ).run();
+        },
+      });
+    },
+    /** Since when a Team's Sites are offline, or null while they are served. */
+    offlineSince(
+      teamId: string,
+    ): Effect.Effect<number | null, SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          const row = await database
+            .prepare(
+              "SELECT since FROM app_release_offline_teams WHERE team_id=?",
+            )
+            .bind(teamId)
+            .first();
+          return row === null
+            ? null
+            : Schema.decodeUnknownSync(Schema.Struct({ since: Schema.Number }))(
+                row,
+              ).since;
+        },
+      });
+    },
+    /** How many times a version of the Site went live. */
+    promotions(siteId: string): Effect.Effect<number, SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          const row = await database
+            .prepare(
+              "SELECT count(*) AS total FROM app_release_transitions WHERE public_surface_id=? AND operation_kind='promotion'",
+            )
+            .bind(siteId)
+            .first();
+          return Schema.decodeUnknownSync(
+            Schema.Struct({ total: Schema.Number }),
+          )(row).total;
         },
       });
     },
     /** The Site an operator names by its address, whoever may open it now. */
     owner(
       label: string,
-    ): Effect.Effect<
-      Pick<
-        SiteDelivery,
-        "app_id" | "publisher_team_id" | "stable_route"
-      > | null,
-      SitePublicationError
-    > {
+    ): Effect.Effect<SiteOwner | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
           const row = await database
             .prepare(
-              `SELECT app_id,publisher_team_id,stable_route FROM app_release_public_surfaces
-              WHERE site_name IS NOT NULL AND (stable_route=? OR site_link_digest=?)`,
+              `SELECT s.app_id,s.publisher_team_id,s.stable_route,s.site_name,
+                ${liveReleaseSql} AS release_id
+              FROM app_release_public_surfaces s
+              WHERE s.site_name IS NOT NULL AND (s.stable_route=? OR s.site_link_digest=?)`,
             )
             .bind(...labelKeys(label))
             .first();
@@ -352,10 +517,11 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
         },
       });
     },
-    /** A Team-scoped administrative read; deleted names remain tombstones. */
+    /** The Team's Site as `asker` may see it; deleted names remain tombstones. */
     read(
       teamId: string,
       siteId: string,
+      asker: string | null,
     ): Effect.Effect<SiteRecord | null, SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
@@ -363,9 +529,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           const row = await database
             .prepare(
               readSiteSql +
-                " AND s.publisher_team_id=? AND s.public_surface_id=?",
+                ` AND s.publisher_team_id=? AND s.public_surface_id=? AND ${siteOpensForSql}`,
             )
-            .bind(teamId, siteId)
+            .bind(teamId, siteId, asker)
             .first();
           return row === null
             ? null
@@ -373,9 +539,32 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
         },
       });
     },
-    /** Active reservations and published Sites, bounded by the native Team cap. */
+    /** Sites that only one member may open, for the host alone: whose they are, never what. */
+    kept(
+      teamId: string,
+    ): Effect.Effect<readonly KeptSite[], SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          const rows = await database
+            .prepare(
+              `SELECT s.public_surface_id,s.site_member,(SELECT v.created_at FROM app_release_site_versions v WHERE v.public_surface_id=s.public_surface_id AND v.number=1) AS made_at,
+              ${liveReleaseSql} AS release_id
+              FROM app_release_public_surfaces s WHERE s.publisher_team_id=? AND s.site_member IS NOT NULL AND s.site_deleted=0 ORDER BY s.public_surface_id`,
+            )
+            .bind(teamId)
+            .all();
+          if (!rows.success) throw new Error("Site listing unavailable");
+          return Schema.decodeUnknownSync(Schema.Array(keptSiteSchema))(
+            rows.results,
+          );
+        },
+      });
+    },
+    /** Active reservations and published Sites `asker` may see, bounded by the native Team cap. */
     list(
       teamId: string,
+      asker: string | null,
     ): Effect.Effect<readonly SiteRecord[], SitePublicationError> {
       return Effect.tryPromise({
         catch: failure,
@@ -383,9 +572,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           const rows = await database
             .prepare(
               readSiteSql +
-                " AND s.publisher_team_id=? AND s.site_deleted=0 ORDER BY s.site_name",
+                ` AND s.publisher_team_id=? AND s.site_deleted=0 AND ${siteOpensForSql} ORDER BY s.site_name`,
             )
-            .bind(teamId)
+            .bind(teamId, asker)
             .all();
           if (!rows.success) throw new Error("Site listing unavailable");
           return Schema.decodeUnknownSync(Schema.Array(siteRecordSchema))(
@@ -398,14 +587,22 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
     mutate(input: {
       teamId: string;
       actorId: string;
+      /** Who the change is for; a Site made theirs alone becomes this member's. */
+      asker: string | null;
       operation: SiteMutationRequest;
       requestDigest: Sha256Digest;
       link: { digest: Sha256Digest; sealed: string } | null;
+      /** How many Sites of the Team may be public; null when no number holds. */
+      publicSiteLimit: number | null;
     }): Effect.Effect<SiteRecord, SitePublicationError> {
       return Effect.gen(function* () {
         const operation = input.operation;
         const sites = createD1SitePublications(database);
-        const before = yield* sites.read(input.teamId, operation.siteId);
+        const before = yield* sites.read(
+          input.teamId,
+          operation.siteId,
+          input.asker,
+        );
         if (before === null)
           return yield* Effect.fail(
             new SitePublicationError({ code: "denied" }),
@@ -464,6 +661,10 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           operation.kind === "visibility"
             ? operation.visibility
             : before.site_visibility;
+        if (visibility === "member" && input.asker === null)
+          return yield* Effect.fail(
+            new SitePublicationError({ code: "invalid" }),
+          );
         const link =
           operation.kind === "delete" || visibility !== "unlisted"
             ? null
@@ -476,18 +677,26 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           return yield* Effect.fail(
             new SitePublicationError({ code: "unavailable" }),
           );
+        const publicPlace = sites.checkPublicPlace({
+          teamId: input.teamId,
+          name: before.site_name,
+          limit: visibility === "public" ? input.publicSiteLimit : null,
+        });
+        yield* publicPlace;
         yield* Effect.tryPromise({
           catch: failure,
           try: async () => {
             const results = await database.batch([
               database
                 .prepare(
-                  `UPDATE app_release_public_surfaces SET site_visibility=?,site_deleted=?,site_link_digest=?,site_link_sealed=?,site_revision=site_revision+1,site_last_request=?
+                  `UPDATE app_release_public_surfaces SET site_visibility=?,site_member=?,site_deleted=?,site_link_digest=?,site_link_sealed=?,site_revision=site_revision+1,site_last_request=?
               WHERE public_surface_id=? AND publisher_team_id=? AND site_revision=? AND (site_deleted=0 OR ?=1)
+              AND (site_visibility='public' OR ${publicSitesSql}<?)
               AND NOT EXISTS(SELECT 1 FROM app_release_site_operations WHERE team_id=? AND request_id=?)`,
                 )
                 .bind(
-                  visibility,
+                  visibility === "member" ? "private" : visibility,
+                  visibility === "member" ? input.asker : null,
                   operation.kind === "delete" ? 1 : 0,
                   link?.digest ?? null,
                   link?.sealed ?? null,
@@ -496,6 +705,9 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   input.teamId,
                   before.site_revision,
                   operation.kind === "delete" ? 1 : 0,
+                  input.teamId,
+                  (visibility === "public" ? input.publicSiteLimit : null) ??
+                    Number.MAX_SAFE_INTEGER,
                   input.teamId,
                   operation.requestId,
                 ),
@@ -514,13 +726,19 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   input.teamId,
                   operation.requestId,
                 ),
-              closeSiteFiles(database, operation.siteId, Date.now()),
+              closeSiteFiles(
+                database,
+                { sql: "SELECT ?", values: [operation.siteId] },
+                Date.now(),
+              ),
             ]);
             if (results.length !== 3 || results.some((row) => !row.success))
               throw new Error("Site mutation unavailable");
           },
         });
         const committed = yield* readReceipt();
+        // Another Site may have taken the last public place meanwhile.
+        if (committed === null) yield* publicPlace;
         if (committed === null)
           return yield* Effect.fail(
             new SitePublicationError({ code: "conflict" }),
@@ -531,7 +749,11 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           },
           catch: failure,
         });
-        const after = yield* sites.read(input.teamId, operation.siteId);
+        const after = yield* sites.read(
+          input.teamId,
+          operation.siteId,
+          input.asker,
+        );
         if (after === null)
           return yield* Effect.fail(
             new SitePublicationError({ code: "denied" }),
@@ -543,6 +765,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
     checkCapacity(input: {
       teamId: string;
       name: string;
+      asker: string | null;
       limit: number | null;
     }): Effect.Effect<void, SitePublicationError> {
       return Effect.tryPromise({
@@ -552,6 +775,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             Schema.Struct({
               existing: Schema.Number,
               deleted: Schema.Number,
+              taken: Schema.Number,
               total: Schema.Number,
             }),
           )(
@@ -559,6 +783,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
               .prepare(
                 `SELECT EXISTS(SELECT 1 FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name=?) AS existing,
               EXISTS(SELECT 1 FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name=? AND site_deleted=1) AS deleted,
+              EXISTS(SELECT 1 FROM app_release_public_surfaces s WHERE s.publisher_team_id=? AND s.site_name=? AND NOT ${siteOpensForSql}) AS taken,
               (SELECT count(*) FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name IS NOT NULL AND site_deleted=0) AS total`,
               )
               .bind(
@@ -567,12 +792,50 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                 input.teamId,
                 input.name,
                 input.teamId,
+                input.name,
+                input.asker,
+                input.teamId,
               )
               .first(),
           );
           if (row.deleted === 1) throw nameClosed();
+          if (row.taken === 1) throw nameTaken(input.name);
           if (row.existing === 0 && overLimit(row.total, input.limit))
             throw new SitePublicationError({ code: "limit" });
+        },
+      });
+    },
+    /**
+     * Refuse one more public Site: a new one, or one that fewer people can open
+     * now. A Site that is public already keeps its place. The writes that open
+     * a Site hold the same number.
+     */
+    checkPublicPlace(input: {
+      teamId: string;
+      name: string;
+      limit: number | null;
+    }): Effect.Effect<void, SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          if (input.limit === null) return;
+          const row = Schema.decodeUnknownSync(
+            Schema.Struct({ held: Schema.Number, total: Schema.Number }),
+          )(
+            await database
+              .prepare(
+                `SELECT EXISTS(SELECT 1 FROM app_release_public_surfaces s JOIN app_release_route_claims c ON c.public_surface_id=s.public_surface_id AND c.state='held'
+                  WHERE s.publisher_team_id=? AND s.site_name=? AND s.site_deleted=0 AND s.site_visibility='public') AS held,
+                ${publicSitesSql} AS total`,
+              )
+              .bind(input.teamId, input.name, input.teamId)
+              .first(),
+          );
+          if (row.held === 0 && overLimit(row.total, input.limit))
+            throw new SitePublicationError({
+              code: "limit",
+              reason: "public_site_limit",
+            });
         },
       });
     },
@@ -618,6 +881,8 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
     reserve(input: {
       teamId: string;
       actorId: string;
+      /** Who the publication is for; only they publish over a Site of their own. */
+      asker: string | null;
       name: string;
       requestId: string;
       inputDigest: Sha256Digest;
@@ -625,7 +890,12 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
       limit: number | null;
       /** The addresses a new Site may take, best first; it keeps the one it gets. */
       labels: readonly string[];
-    }): Effect.Effect<SitePublicationReservation, SitePublicationError> {
+    }): Effect.Effect<
+      SitePublicationReservation &
+        /** False when this request was here before. */
+        Readonly<{ fresh: boolean }>,
+      SitePublicationError
+    > {
       return Effect.tryPromise({
         catch: failure,
         try: async () => {
@@ -649,10 +919,18 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
             .bind(input.teamId, input.name)
             .first();
           if (tombstone !== null) throw nameClosed();
+          const taken = await database
+            .prepare(
+              `SELECT 1 FROM app_release_public_surfaces s WHERE s.publisher_team_id=? AND s.site_name=? AND NOT ${siteOpensForSql}`,
+            )
+            .bind(input.teamId, input.name, input.asker)
+            .first();
+          if (taken !== null) throw nameTaken(input.name);
           // D1 batch is atomic. A concurrent publication of the same name sees
           // the first Surface; it cannot leave a second, orphaned App behind.
           // An address belongs to whoever took it first, deleted Sites included:
           // without the App row every later statement refuses.
+          const releaseId = parseReleaseId(appReleaseIdentityCodec.generate());
           const statementsFor = (label: string) => {
             const appId = parseAppId(appIdentityCodec.generate());
             const surfaceId = issuePublicSurfaceId();
@@ -706,7 +984,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   input.requestId,
                   input.teamId,
                   input.name,
-                  parseReleaseId(appReleaseIdentityCodec.generate()),
+                  releaseId,
                   input.inputDigest,
                   input.intentDigest,
                 ),
@@ -771,6 +1049,7 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
           return {
             surface: surfaceOf(receipt),
             releaseId: parseReleaseId(receipt.release_id),
+            fresh: receipt.release_id === releaseId,
           };
         },
       });

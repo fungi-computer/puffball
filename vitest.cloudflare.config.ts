@@ -15,6 +15,7 @@ export default defineConfig({
   test: {
     ...hangLimits,
     include: [
+      "test/cloudflare-app-address.test.mjs",
       "test/cloudflare-bindings.smoke.test.mjs",
       "test/cloudflare-catalog-conformance.test.mjs",
       "test/cloudflare-publisher-authority.test.mjs",

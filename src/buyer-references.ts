@@ -36,6 +36,11 @@ export type BuyerReleaseReference = Schema.Schema.Type<
   typeof buyerReleaseReferenceSchema
 >;
 
+const recordedReferenceSchema = Schema.Struct({
+  ...buyerReleaseReferenceSchema.fields,
+  retained: Schema.Literals([0, 1]),
+});
+
 /** No Surface FK: buyer references survive seller erasure and are the revocation recipient index. */
 export const buyerReferenceSchemaSql =
   `CREATE TABLE app_release_buyer_references (
@@ -64,6 +69,7 @@ const retainedReleaseSql = `EXISTS (SELECT 1 FROM app_release_releases r
 
 /** Team admission owns the positive acquisition check before recording an install's retained basis. */
 export function createD1BuyerReferences(database: AppReleaseD1Database) {
+  /** One install's record, and whether its Release is still verified and not revoked. */
   const read = async (input: {
     buyerTeamId: string;
     installationId: string;
@@ -71,14 +77,17 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
   }) => {
     const row = await database
       .prepare(
-        `SELECT ${columns} FROM app_release_buyer_references
+        `SELECT ${columns},(${retainedReleaseSql}) AS retained
+      FROM app_release_buyer_references b
       WHERE buyer_team_id=? AND installation_id=? AND release_id=?`,
       )
       .bind(input.buyerTeamId, input.installationId, input.releaseId)
       .first();
-    return row === null
-      ? null
-      : Schema.decodeUnknownSync(buyerReleaseReferenceSchema)(row);
+    if (row === null) return null;
+    const { retained, ...reference } = Schema.decodeUnknownSync(
+      recordedReferenceSchema,
+    )(row);
+    return { reference, retained: retained === 1 };
   };
   /** Retained acquisition authority is independent of current route custody, but never of verification or revocation. */
   const readRetained = async (input: {
@@ -86,17 +95,8 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
     installationId: string;
     releaseId: string;
   }): Promise<BuyerReleaseReference | null> => {
-    const row = await database
-      .prepare(
-        `SELECT ${columns} FROM app_release_buyer_references b
-      WHERE buyer_team_id=? AND installation_id=? AND release_id=?
-        AND ${retainedReleaseSql}`,
-      )
-      .bind(input.buyerTeamId, input.installationId, input.releaseId)
-      .first();
-    return row === null
-      ? null
-      : Schema.decodeUnknownSync(buyerReleaseReferenceSchema)(row);
+    const recorded = await read(input);
+    return recorded?.retained === true ? recorded.reference : null;
   };
   const retain = async (raw: BuyerReleaseReference): Promise<boolean> => {
     const input = Schema.decodeUnknownSync(buyerReleaseReferenceSchema, {
@@ -144,10 +144,9 @@ export function createD1BuyerReferences(database: AppReleaseD1Database) {
         input.selectionSequence,
       )
       .run();
-    const saved = await read(input);
+    const saved = (await read(input))?.reference;
     return (
-      saved !== null &&
-      saved.appId === input.appId &&
+      saved?.appId === input.appId &&
       saved.artifactDigest === input.artifactDigest &&
       saved.publicSurfaceId === input.publicSurfaceId &&
       saved.stableRoute === input.stableRoute &&

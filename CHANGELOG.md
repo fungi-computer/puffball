@@ -1,5 +1,62 @@
 # @fungi.computer/puffball
 
+## 0.29.0
+
+### Minor Changes
+
+- Changes since 0.28.0:
+
+  - fix(hub): list a Team's Sites to an operator without its members' own pages
+  - fix(hub): take a suspended Team's Sites offline and alert on day-one abuse
+  - fix(hub): keep a member's page through approvals, and say when a chat can't
+  - fix(puffball): leave a page alone that its member just kept to themselves
+  - fix(publisher): keep who may open a page when an update does not say
+  - fix(readmes): drop internal notes and narrow two claims
+  - fix(readmes): commands that work and claims that are true
+  - fix(puffball): let running looks end before a refusal
+  - fix(puffball): let an App fill the role for pages
+  - fix(hub): settle the Manage Computers checks and regenerate the docs
+  - perf(puffball): keep verified app files between reads
+  - feat(pages): let whoever asked for a page keep it to themselves
+  - fix(marketplace): end open checkouts of an app nobody can get any more
+  - feat(hub): let an operator close a reported Site
+  - fix(shed): ask for Manage Computers before changing a Computer's internet
+  - feat(apps): let an App create a project beside its other calls
+  - feat(apps): let an App take in pushes beside its other calls
+  - feat(apps): fork an app from the desktop and the bazaar
+  - fix(puffball): fix the Cairn link in the README
+  - perf(puffball): read an install record and its release check in one
+    statement
+  - feat(marketplace): let a team list an app made from a project
+  - fix(repository): describe the Settings permission in the package references
+  - perf(sites): store and check the files of a Site side by side
+  - fix(puffball): list the page versions' files in the packed package
+  - feat(puffball): let large pages take turns across a host's isolates
+  - fix(hub): find an App's files by their real names at its plain address
+  - fix(hub): show pages from before versions and forget ended views
+  - fix(puffball): tell a static version of a Site from a Worker
+  - feat(hub): keep an App's plain address in the address bar
+  - fix(hub): drop the refusal for a number of addresses that no longer exists
+  - feat(hub): open one version of a page to one member's App window
+  - feat(sites): count public Sites and new App addresses without credit
+  - feat(puffball): number every version of a Site and remember who made it
+  - feat(agar): give Apps a typed contract for a Team's pages
+  - fix(hub): close an address that a running publication opens after the
+    removal
+  - feat(hub): open an App at its plain address and take it offline
+  - feat(hub): give an installed App a public address from App releases
+  - fix(sites): retry a failed month and show the price a card had
+  - feat(sites): charge extra sites to credit
+  - feat(hub): make Settings an App with its own team.settings capability
+  - feat(apps): add installed fork actions to tourtois and bazaar
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/cairn@0.1.3
+  - @fungi.computer/watchdog@0.5.1
+
 ## 0.28.0
 
 ### Minor Changes

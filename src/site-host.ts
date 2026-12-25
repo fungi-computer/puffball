@@ -51,3 +51,29 @@ export function siteLabel(
     .replaceAll(/^-|-$/gu, "");
   return `${slug || "site"}-${end}`;
 }
+
+const viewAlphabet = "abcdefghijklmnopqrstuvwxyz234567";
+const viewLabelPattern = /^v--[a-z2-7]{26}$/u;
+
+/** 130 random bits, as letters and digits a host name can hold. */
+export const viewToken = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(26)), (byte) =>
+    viewAlphabet.charAt(byte % viewAlphabet.length),
+  ).join("");
+
+/**
+ * A label for looking at a page for a few minutes. No Site can have one:
+ * `siteLabel` never writes two hyphens in a row.
+ */
+export const viewLabel = (): string => `v--${viewToken()}`;
+
+/** Whether a label names a view. It is then never looked up as a Site. */
+export const isViewLabel = (label: string): boolean =>
+  viewLabelPattern.test(label);
+
+/**
+ * What a page may do inside an App's window. It has no origin of its own, and
+ * unlike an App it opens no dialogs: one would cover the whole desktop.
+ */
+export const pageFrameSandbox =
+  "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms";

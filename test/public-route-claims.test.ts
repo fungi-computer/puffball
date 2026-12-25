@@ -478,6 +478,14 @@ it("keeps an acquired release usable after unlist and refuses it after a safety 
     }),
   ).toMatchObject({ kind: "success", value: { kind: "created" } });
   expect(await buyers.readRetained(identity)).toBeNull();
+  // Withdrawn is a recorded install that may not run, not a missing record.
+  expect(await buyers.read(identity)).toMatchObject({
+    reference: { releaseId: request.releaseId },
+    retained: false,
+  });
+  expect(
+    await buyers.read({ ...identity, installationId: "never-installed" }),
+  ).toBeNull();
 });
 
 it("tombstones a seller's route during scoped erasure without deleting a buyer's verified release", async () => {
@@ -509,6 +517,12 @@ it("tombstones a seller's route during scoped erasure without deleting a buyer's
     acquisitionDecisionId: "acquisition-a",
     selectionSequence: 1,
   });
+  // An address its Team took offline is erased like any other.
+  sqlite
+    .prepare(
+      "INSERT INTO app_release_offline_surfaces VALUES (?,'op_offline','owner','seller',1,NULL)",
+    )
+    .run(definition.publicSurfaceId);
   const { createD1PublicRouteModeration } =
     await import("../src/public-route-moderation.js");
   const moderation = createD1PublicRouteModeration(database);
@@ -546,6 +560,11 @@ it("tombstones a seller's route during scoped erasure without deleting a buyer's
     kind: "success",
     value: { kind: "found" },
   });
+  expect(
+    sqlite
+      .prepare("SELECT count(*) AS n FROM app_release_offline_surfaces")
+      .get(),
+  ).toEqual({ n: 0 });
   expect(deleted).toEqual([]);
   expect(
     await eraser.readback("system-team", [definition.appId], []),
@@ -906,8 +925,11 @@ it("replays retained installation custody across newer acquisition decisions wit
   ).toBe(true);
   expect(await buyers.retain(input)).toBe(true);
   expect(await buyers.read(input)).toMatchObject({
-    acquisitionVersion: 2,
-    acquisitionDecisionId: "acquisition-two",
+    reference: {
+      acquisitionVersion: 2,
+      acquisitionDecisionId: "acquisition-two",
+    },
+    retained: true,
   });
   expect(
     await buyers.retain({

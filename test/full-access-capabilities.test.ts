@@ -24,6 +24,7 @@ it("a method asks a person when any capability it requires is human", () => {
     "approvals",
     "agent.manage",
     "computer.create",
+    "computer.manage",
   ] as const)
     expect(requiresHumanApproval([capability])).toBe(true);
   expect(requiresHumanApproval(["agent.read", "app.storage"])).toBe(false);

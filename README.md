@@ -23,8 +23,8 @@ npm install @fungi.computer/puffball
 
 This creates an App, a public route, and one Release whose artifact is a small
 HTML page, then promotes the Release and reads the page back through the route.
-It runs in Node with the in-memory store and a ten-line artifact reader. The
-store is told which route the App may hold:
+It runs in Node with the in-memory store and a small artifact reader. The store
+is told which route the App may hold:
 
 ```ts
 import { createHash } from "node:crypto";
@@ -187,9 +187,10 @@ permissions, billing and execution stay with your host.
 npm install @fungi.computer/puffball
 ```
 
-The package is ESM. It depends on `effect` and on [Cairn](../cairn/README.md)
-for transition IDs. The core runs anywhere with `Promise` and Web APIs. The
-`./cloudflare` adapters run in Cloudflare Workers with D1 and R2 bindings.
+The package is ESM. Its dependencies include `effect` and
+[Cairn](https://github.com/fungi-computer/cairn), which makes transition IDs.
+The core runs anywhere with `Promise` and Web APIs. The `./cloudflare` adapters
+run in Cloudflare Workers with D1 and R2 bindings.
 
 You supply two things: a store for catalog records and an artifact reader that
 turns an opaque artifact reference into verified bytes. The package ships an
@@ -317,7 +318,7 @@ Each digest-covered declaration allows at most 16 distinct keys. A key matches
 `[a-z][a-z0-9.-]{0,63}`; its non-empty scopes are a unique subset of `team` and
 `member`, and `maxBytes` is from 1 through 65,536. This requests storage for the
 App's own installation data. It grants no access to another App, installation or
-Team; the Hub owns scoped admission and write authority.
+Team; your host decides who may read and write it.
 
 ### Artifact readers
 
@@ -356,17 +357,19 @@ caller-supplied Release IDs cannot select unpublished content.
 ### Cloudflare adapters
 
 `./cloudflare` provides `createD1AppReleaseStore` for catalog state,
-`createR2ArtifactReader` for artifact reads, and `APP_RELEASE_D1_FRESH_SCHEMA`
-for an empty database. `./cloudflare-assets` reads and verifies asset builds
-from R2. `./publisher` holds the schemas for registering an App's source
-repository with a publishing Team. The adapters do not provision resources or
-supply Team authorization.
+`createR2ArtifactReader` for artifact reads, `createArtifactMemory` to keep
+verified files between those reads, and `APP_RELEASE_D1_FRESH_SCHEMA` for an
+empty database. `./cloudflare-assets` reads and verifies asset builds from R2.
+`./publisher` holds the schemas for registering an App's source repository with
+a publishing Team. The adapters do not provision resources or supply Team
+authorization.
 
 ## API reference
 
-See the generated [API reference](docs/api/README.md). The entrypoints are
+See the generated [API reference](docs/api/README.md). The main entrypoints are
 `@fungi.computer/puffball` and its `./effect`, `./app`, `./backend`, `./assets`,
-`./cloudflare`, `./cloudflare-assets` and `./publisher` subpaths.
+`./cloudflare`, `./cloudflare-assets`, `./publisher` and `./testing` subpaths.
+The `exports` map in `package.json` lists the rest.
 
 ## Examples and checks
 
@@ -462,9 +465,7 @@ pnpm --filter @fungi.computer/puffball test
 - The catalog does not deploy, configure domains, build from source or publish.
   Those stay with your host.
 
-## Contribute and license
-
-MIT. See [LICENSE](LICENSE).
+## Notes for host authors
 
 `@fungi.computer/puffball/app-event-facts` owns the canonical App EventSink
 input and saved host-fact decoders. `git-representation` owns repository-name,
@@ -480,8 +481,9 @@ Workflow nodes and nested calls keep their work in the foreground. A wake
 retains only the member identity and observed revisions. `readmitBackground`
 resolves the member and re-admits the declared `backend.sync.method` on every
 delivery. That ordinary write method must cover every write method's capability
-requirements. An unavailable installation is a host dead letter; a
-still-available refused lane may receive `syncRefused` with no binding grants.
+requirements. If the installation is unavailable, the host sets the job aside
+and does not retry it. If the installation is available but the member is
+refused, the sync method may receive `syncRefused` with no binding grants.
 
 The host derives its non-extractable signing key with `backgroundOriginKey` and
 seals the Instance, member lane and verified foreground method with
@@ -491,3 +493,7 @@ other capability effects wait for its admitted decision, while `APP_STORAGE`
 remains available for claiming and settling. A refused claim returns
 `{kind: "refused", code: "access_changed"}` before those effects; the App cannot
 declare the host-only `BACKGROUND` binding.
+
+## Contribute and license
+
+MIT. See [LICENSE](LICENSE).

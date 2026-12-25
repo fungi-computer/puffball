@@ -75,7 +75,11 @@ Schema.TaggedError<SitePublicationError>()(
 ##### reason?
 
 ```ts
-readonly optional reason?: "agent_not_granted" | "site_link_keyring_missing" | "site_name_closed";
+readonly optional reason?:
+  | "agent_not_granted"
+  | "site_link_keyring_missing"
+  | "site_name_closed"
+  | "public_site_limit";
 ```
 
 ###### Inherited from
@@ -115,6 +119,16 @@ Schema.TaggedError<SitePublicationError>()(
 ```
 
 ## Type Aliases
+
+### SiteAudience
+
+```ts
+type SiteAudience = Schema.Schema.Type<typeof siteAudienceSchema>;
+```
+
+Who may open a Site, as the store reads it back.
+
+---
 
 ### AppSourceSharing
 
@@ -318,8 +332,10 @@ type SitePublicationResult =
   | Readonly<{
       kind: "published";
       siteId: string;
+      version: number | null;
+      title: string;
       url: string;
-      visibility: "public" | "unlisted" | "private";
+      visibility: SiteAudience;
       releaseId: string;
       notice?: string;
     }>
@@ -342,8 +358,14 @@ type AdmittedSitePublication = SitePublicationRequest &
   Readonly<{
     teamId: string;
     actorId: string;
+    asker: string | null;
     teamOrigin?: string;
     siteLimit: number | null;
+    conversation: Readonly<{
+      agentId: string;
+      sessionId: string;
+    }> | null;
+    publicSiteLimit: number | null;
   }>;
 ```
 
@@ -395,6 +417,9 @@ type SiteInfo = Readonly<{
   visibility: "private";
 }>
   | Readonly<{
+  visibility: "member";
+}>
+  | Readonly<{
   visibility: "unlisted";
   shareUrl: string;
 }>;
@@ -411,6 +436,7 @@ type SiteReadResult =
   | Readonly<{
       kind: "listed";
       sites: readonly SiteInfo[];
+      notice?: string;
     }>
   | Readonly<{
       kind: "found";
@@ -451,6 +477,18 @@ type SiteMutationResult =
 Current Site projection or deletion receipt after an admitted lifecycle intent.
 
 ## Variables
+
+### siteAudienceSchema
+
+```ts
+const siteAudienceSchema: Literals<
+  readonly ["public", "unlisted", "private", "member"]
+>;
+```
+
+Who may open a Site; `member` is one person of its Team alone.
+
+---
 
 ### appSourceRepositorySchema
 
@@ -699,6 +737,23 @@ total are a Release's. The host's asset policy must admit at least as much.
 
 ---
 
+### siteTextLimits
+
+```ts
+const siteTextLimits: object;
+```
+
+Longest title and "what changed" note of one version.
+
+#### Type Declaration
+
+| Name                                    | Type  | Default value |
+| --------------------------------------- | ----- | ------------- |
+| <a id="property-title"></a> `title`     | `120` | `120`         |
+| <a id="property-changed"></a> `changed` | `500` | `500`         |
+
+---
+
 ### siteTrafficLimits
 
 ```ts
@@ -734,7 +789,7 @@ const siteVisibilitySchema: Literals<
 >;
 ```
 
-Visibility vocabulary; admission can refuse modes not yet served.
+What an Agent may choose for a Site; `member` is only that person's to choose.
 
 ---
 
@@ -785,7 +840,9 @@ const sitePublicationRequestSchema: Struct<{
   requestId: String;
   name: String;
   intentDigest: refine<Sha256Digest, String>;
-  visibility: Literals<readonly ["public", "unlisted", "private"]>;
+  visibility: optionalKey<Literals<readonly ["public", "unlisted", "private"]>>;
+  title: String;
+  changed: NullOr<String>;
   bundle: Union<
     readonly [
       Struct<{
@@ -853,6 +910,7 @@ const sitePublicationReasons: readonly [
   "agent_not_granted",
   "site_link_keyring_missing",
   "site_name_closed",
+  "public_site_limit",
 ];
 ```
 
@@ -860,7 +918,7 @@ Which check refused, when the coarse code does not say. Closed and free of ids.
 `agent_not_granted` is the same reason Agent App actions use: the Team owner has
 not given this Agent the Team Git "Publish Apps" permission. `site_name_closed`:
 a deleted Site had this name, and a deleted name never reopens; the caller picks
-another.
+another. `public_site_limit`: the Site may exist, but not open to everyone.
 
 ---
 
@@ -893,8 +951,10 @@ const siteMutationRequestSchema: Union<
       requestId: String;
       siteId: refine<PublicSurfaceId, String>;
       kind: Literal<"visibility">;
-      from: Literals<readonly ["public", "unlisted", "private"]>;
-      visibility: Literals<readonly ["public", "unlisted", "private"]>;
+      from: Literals<readonly ["public", "unlisted", "private", "member"]>;
+      visibility: Literals<
+        readonly ["public", "unlisted", "private", "member"]
+      >;
     }>,
     Struct<{
       requestId: String;
@@ -1008,10 +1068,10 @@ Plain words for a change that lets more people open a Site; otherwise undefined.
 
 #### Parameters
 
-| Parameter | Type                                      |
-| --------- | ----------------------------------------- |
-| `from`    | `"private"` \| `"public"` \| `"unlisted"` |
-| `to`      | `"private"` \| `"public"` \| `"unlisted"` |
+| Parameter | Type                                                    |
+| --------- | ------------------------------------------------------- |
+| `from`    | `"private"` \| `"public"` \| `"member"` \| `"unlisted"` |
+| `to`      | `"private"` \| `"public"` \| `"member"` \| `"unlisted"` |
 
 #### Returns
 

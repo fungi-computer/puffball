@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { appMediaType } from "../src/app.js";
 import { assetBuildMediaType } from "../src/assets.js";
+import { createArtifactMemory } from "../src/cloudflare.js";
 import {
   AssetBuildUnavailableError,
   createEligibleAssetBuilds,
@@ -21,6 +22,7 @@ import {
   parseReleaseId,
   parseSha256Digest,
   parseSourceRevision,
+  type ArtifactReader,
 } from "../src/index.js";
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -308,5 +310,97 @@ describe("createEligibleAssetBuilds", () => {
     await expect(serve("/shell.js")).rejects.toThrow(
       AssetBuildUnavailableError,
     );
+  });
+});
+
+describe("createArtifactMemory", () => {
+  const file = (name: string) => {
+    const bytes = encode(`${name}: ten bytes`);
+    return {
+      bytes,
+      input: {
+        artifactRef: parseArtifactRef(`artifact:${name}`),
+        expectedDigest: digest(bytes),
+      },
+    };
+  };
+  /** A store that counts its reads and may change or lose a file. */
+  const storeOf = (...names: string[]) => {
+    const stored = new Map<string, Uint8Array>(
+      names.map((name) => [`artifact:${name}`, file(name).bytes]),
+    );
+    const reads: string[] = [];
+    const reader: ArtifactReader = {
+      read: ({ artifactRef, expectedDigest }) => {
+        reads.push(artifactRef);
+        const bytes = stored.get(artifactRef);
+        if (bytes === undefined) return Promise.resolve({ kind: "missing" });
+        const actualDigest = digest(bytes);
+        if (actualDigest !== expectedDigest)
+          return Promise.resolve({ kind: "digest-mismatch", actualDigest });
+        return Promise.resolve({
+          kind: "verified",
+          digest: actualDigest,
+          mediaType: appMediaType,
+          byteLength: bytes.byteLength,
+          bytes: { byteLength: bytes.byteLength, copy: () => bytes.slice() },
+        });
+      },
+    };
+    return { stored, reads, reader };
+  };
+
+  it("reads a verified file once for every reader it is given to", async () => {
+    const store = storeOf("one");
+    const memory = createArtifactMemory(1024);
+    const { bytes, input } = file("one");
+    for (let read = 0; read < 3; read += 1) {
+      const result = await memory(store.reader).read(input);
+      if (result.kind !== "verified") throw new Error("The file is stored");
+      expect(result.bytes.copy()).toEqual(bytes);
+      // What one caller does to its copy never reaches the next one.
+      result.bytes.copy().fill(0);
+    }
+    expect(store.reads).toEqual(["artifact:one"]);
+  });
+
+  it("reads the store for every publication check", async () => {
+    const store = storeOf("one");
+    const reader = createArtifactMemory(1024)(store.reader);
+    const { input } = file("one");
+    await reader.read(input);
+    store.stored.delete("artifact:one");
+    expect(
+      await reader.read({ ...input, verification: "publication" }),
+    ).toEqual({ kind: "missing" });
+  });
+
+  it("remembers no missing, changed or differently pinned file", async () => {
+    const store = storeOf();
+    const reader = createArtifactMemory(1024)(store.reader);
+    const { bytes, input } = file("one");
+    expect(await reader.read(input)).toEqual({ kind: "missing" });
+    store.stored.set("artifact:one", encode("something else"));
+    expect(await reader.read(input)).toMatchObject({ kind: "digest-mismatch" });
+    store.stored.set("artifact:one", bytes);
+    expect(await reader.read(input)).toMatchObject({ kind: "verified" });
+    const pinned = { version: "v2", byteLength: bytes.byteLength };
+    await reader.read({ ...input, expectedObject: pinned });
+    expect(store.reads).toHaveLength(4);
+  });
+
+  it("holds a bounded size and lets the least recently used file go", async () => {
+    const store = storeOf("one", "two", "six");
+    const reader = createArtifactMemory(file("one").bytes.byteLength * 2)(
+      store.reader,
+    );
+    for (const name of ["one", "two", "one", "six", "one", "two"])
+      await reader.read(file(name).input);
+    expect(store.reads).toEqual([
+      "artifact:one",
+      "artifact:two",
+      "artifact:six",
+      "artifact:two",
+    ]);
   });
 });

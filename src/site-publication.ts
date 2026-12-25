@@ -3,6 +3,12 @@ import {
   publicSurfaceIdSchema,
   sha256DigestSchema,
 } from "./internal/app-release-schema.js";
+import {
+  siteAudienceSchema,
+  type SiteAudience,
+} from "./internal/site-delivery.js";
+
+export { siteAudienceSchema, type SiteAudience };
 
 /**
  * Bounds of captured, already-built Computer output. A file crosses the Agent's
@@ -14,6 +20,9 @@ export const sitePublicationLimits = {
   totalBytes: 100 * 1024 * 1024,
   fileBytes: 16 * 1024 * 1024,
 } as const;
+
+/** Longest title and "what changed" note of one version. */
+export const siteTextLimits = { title: 120, changed: 500 } as const;
 
 /**
  * What a Team without credit may serve from one Site in a UTC calendar day.
@@ -37,25 +46,33 @@ export function siteTrafficResetsAt(now: number): number {
 export const siteNameSchema = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9._-]{1,128}$/u),
 );
-/** Visibility vocabulary; admission can refuse modes not yet served. */
+/** What an Agent may choose for a Site; `member` is only that person's to choose. */
 export const siteVisibilitySchema = Schema.Literals([
   "public",
   "unlisted",
   "private",
 ]);
 
-const openness = { private: 0, unlisted: 1, public: 2 } as const;
+const openness = { member: 0, private: 1, unlisted: 2, public: 3 } as const;
 /** Plain words for a change that lets more people open a Site; otherwise undefined. */
 export function siteOpenedNotice(
-  from: typeof siteVisibilitySchema.Type,
-  to: typeof siteVisibilitySchema.Type,
+  from: SiteAudience,
+  to: SiteAudience,
 ): string | undefined {
   if (openness[to] <= openness[from]) return undefined;
-  const before =
-    from === "private"
-      ? "Only the Team could open this Site before."
-      : "Only people with the share link could open this Site before.";
-  return `${before} Now anyone with its ${to === "public" ? "URL" : "share link"} can.`;
+  const before = {
+    member: "Only one member of the Team",
+    private: "Only the Team",
+    unlisted: "Only people with the share link",
+    public: "Everyone",
+  }[from];
+  const now = {
+    member: "that member",
+    private: "the whole Team",
+    unlisted: "anyone with its share link",
+    public: "anyone with its URL",
+  }[to];
+  return `${before} could open this Site before. Now ${now} can.`;
 }
 
 /** Artifact-local names are relative POSIX paths, never filesystem paths or URLs. */
@@ -151,7 +168,20 @@ export const sitePublicationRequestSchema = Schema.Struct({
   ),
   name: siteNameSchema,
   intentDigest: sha256DigestSchema,
-  visibility: siteVisibilitySchema,
+  /** Left out, the Site stays as open as it is; a new one opens only for its Team. */
+  visibility: Schema.optionalKey(siteVisibilitySchema),
+  /** What people see as this version's name. */
+  title: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(siteTextLimits.title),
+  ),
+  /** What is different in this version, in the maker's words. */
+  changed: Schema.NullOr(
+    Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(siteTextLimits.changed),
+    ),
+  ),
   bundle: siteBundleSchema,
 });
 /** Parsed publication request, without host principal or quota fields. */
@@ -186,11 +216,13 @@ export type SitePublicationCode = (typeof sitePublicationCodes)[number];
  * owner has not given this Agent the Team Git "Publish Apps" permission.
  * `site_name_closed`: a deleted Site had this name, and a deleted name never
  * reopens; the caller picks another.
+ * `public_site_limit`: the Site may exist, but not open to everyone.
  */
 export const sitePublicationReasons = [
   "agent_not_granted",
   "site_link_keyring_missing",
   "site_name_closed",
+  "public_site_limit",
 ] as const;
 /** One closed refusal reason. */
 export type SitePublicationReason = (typeof sitePublicationReasons)[number];
@@ -209,8 +241,11 @@ export type SitePublicationResult =
   | Readonly<{
       kind: "published";
       siteId: string;
+      /** The version this publication made; null for one from before versions. */
+      version: number | null;
+      title: string;
       url: string;
-      visibility: "public" | "unlisted" | "private";
+      visibility: SiteAudience;
       releaseId: string;
       /** Set when this publication let more people open the Site than before. */
       notice?: string;
@@ -227,9 +262,15 @@ export type AdmittedSitePublication = SitePublicationRequest &
   Readonly<{
     teamId: string;
     actorId: string;
+    /** The member whose conversation this comes from; null when nobody is known. */
+    asker: string | null;
     teamOrigin?: string | undefined;
     /** How many Sites the Team can have; null when no number holds. */
     siteLimit: number | null;
+    /** The conversation the Agent published from, when there is one. */
+    conversation: Readonly<{ agentId: string; sessionId: string }> | null;
+    /** How many of them may be public; null when no number holds. */
+    publicSiteLimit: number | null;
   }>;
 
 /** Site reads remain scoped to the Team selected by the trusted door. */
@@ -254,8 +295,8 @@ export const siteMutationRequestSchema = Schema.Union([
      * The visibility the actor saw when they chose. Refused as a conflict once
      * it is stale, so nobody opens a Site its Team has closed meanwhile.
      */
-    from: siteVisibilitySchema,
-    visibility: siteVisibilitySchema,
+    from: siteAudienceSchema,
+    visibility: siteAudienceSchema,
   }),
   Schema.Struct({ kind: Schema.Literal("rotate"), ...siteMutation }),
   Schema.Struct({ kind: Schema.Literal("delete"), ...siteMutation }),
@@ -281,11 +322,17 @@ export type SiteInfo = Readonly<{
   (
     | Readonly<{ visibility: "public" }>
     | Readonly<{ visibility: "private" }>
+    | Readonly<{ visibility: "member" }>
     | Readonly<{ visibility: "unlisted"; shareUrl: string }>
   );
 /** Current admitted Site projections or one closed rejection. */
 export type SiteReadResult =
-  | Readonly<{ kind: "listed"; sites: readonly SiteInfo[] }>
+  | Readonly<{
+      kind: "listed";
+      sites: readonly SiteInfo[];
+      /** What this list never holds, whether or not there is any. */
+      notice?: string;
+    }>
   | Readonly<{ kind: "found"; site: SiteInfo }>
   | Extract<SitePublicationResult, { kind: "rejected" }>;
 /** Current Site projection or deletion receipt after an admitted lifecycle intent. */

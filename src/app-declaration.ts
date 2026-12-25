@@ -219,6 +219,12 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
         Schema.makeFilter(isUnique, unique),
       ),
     ),
+    runsBeside: Schema.optionalKey(
+      Schema.Array(Schema.Literal("git.push")).check(
+        Schema.isMaxLength(1),
+        Schema.makeFilter(isUnique, unique),
+      ),
+    ),
     icon: Schema.optionalKey(
       Schema.String.pipe(
         Schema.check(Schema.isMinLength(1)),
@@ -280,6 +286,14 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
     Schema.check(
       Schema.makeFilter(
         (declaration) =>
+          !declaration.roles.includes("settings") ||
+          declaration.capabilities.includes("team.settings"),
+        { message: "The settings role requires team.settings" },
+      ),
+    ),
+    Schema.check(
+      Schema.makeFilter(
+        (declaration) =>
           declaration.calls === undefined ||
           declaration.capabilities.includes("apps.call"),
         { message: "App calls require apps.call" },
@@ -312,6 +326,15 @@ const declarationSchemaFor = <G extends Schema.Top & { Type: AppDeclaredGill }>(
           !(declaration.receives?.includes("git.push") ?? false) ||
           declaration.capabilities.includes("git.repository"),
         { message: "Git push reception requires git.repository" },
+      ),
+    ),
+    Schema.check(
+      Schema.makeFilter(
+        (declaration) =>
+          declaration.runsBeside?.every(
+            (fact) => declaration.receives?.includes(fact) === true,
+          ) ?? true,
+        { message: "An App runs beside its calls only what it receives" },
       ),
     ),
     Schema.check(
