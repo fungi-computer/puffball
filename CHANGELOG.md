@@ -1,5 +1,20 @@
 # @fungi.computer/puffball
 
+## 0.29.1
+
+### Patch Changes
+
+- Changes since 0.29.0:
+
+  - fix(oyster): enforce a key's repository scope by what a release holds, not
+    its app id
+  - fix(puffball): document the unpublished names and the unchanged marker
+  - fix(sites): never call an unpublished name a site, or a clean refusal a
+    maybe
+
+- Updated dependencies
+  - @fungi.computer/gills@0.4.3
+
 ## 0.29.0
 
 ### Minor Changes

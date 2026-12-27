@@ -46,6 +46,11 @@ Schema.TaggedError<SitePublicationError>()(
     reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
     / The caller's own file that was refused, and why, in plain words. /
     detail: Schema.optional(Schema.String),
+    /
+      Set only where it is known that this attempt put nothing live and changed
+      nobody's access. Without it an unavailable outcome is unknown.
+     /
+    unchanged: Schema.optional(Schema.Literal(true)),
   },
 ).constructor
 ```
@@ -68,6 +73,11 @@ Schema.TaggedError<SitePublicationError>()(
     reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
     / The caller's own file that was refused, and why, in plain words. /
     detail: Schema.optional(Schema.String),
+    /
+      Set only where it is known that this attempt put nothing live and changed
+      nobody's access. Without it an unavailable outcome is unknown.
+     /
+    unchanged: Schema.optional(Schema.Literal(true)),
   },
 ).code
 ```
@@ -92,6 +102,11 @@ Schema.TaggedError<SitePublicationError>()(
     reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
     / The caller's own file that was refused, and why, in plain words. /
     detail: Schema.optional(Schema.String),
+    /
+      Set only where it is known that this attempt put nothing live and changed
+      nobody's access. Without it an unavailable outcome is unknown.
+     /
+    unchanged: Schema.optional(Schema.Literal(true)),
   },
 ).reason
 ```
@@ -114,8 +129,41 @@ Schema.TaggedError<SitePublicationError>()(
     reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
     / The caller's own file that was refused, and why, in plain words. /
     detail: Schema.optional(Schema.String),
+    /
+      Set only where it is known that this attempt put nothing live and changed
+      nobody's access. Without it an unavailable outcome is unknown.
+     /
+    unchanged: Schema.optional(Schema.Literal(true)),
   },
 ).detail
+```
+
+##### unchanged?
+
+```ts
+readonly optional unchanged?: true;
+```
+
+Set only where it is known that this attempt put nothing live and changed
+nobody's access. Without it an `unavailable` outcome is unknown.
+
+###### Inherited from
+
+```ts
+Schema.TaggedError<SitePublicationError>()(
+  "SitePublicationError",
+  {
+    code: Schema.Literals(sitePublicationCodes),
+    reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
+    / The caller's own file that was refused, and why, in plain words. /
+    detail: Schema.optional(Schema.String),
+    /
+      Set only where it is known that this attempt put nothing live and changed
+      nobody's access. Without it an unavailable outcome is unknown.
+     /
+    unchanged: Schema.optional(Schema.Literal(true)),
+  },
+).unchanged
 ```
 
 ## Type Aliases
@@ -344,6 +392,7 @@ type SitePublicationResult =
       code: SitePublicationCode;
       reason?: SitePublicationReason;
       detail?: string;
+      unchanged?: true;
     }>;
 ```
 
@@ -436,6 +485,10 @@ type SiteReadResult =
   | Readonly<{
       kind: "listed";
       sites: readonly SiteInfo[];
+      unpublished?: readonly Readonly<{
+        siteId: string;
+        name: string;
+      }>[];
       notice?: string;
     }>
   | Readonly<{

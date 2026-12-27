@@ -143,6 +143,38 @@ export const parseAppMethodCallContext = (
     (rejectUnknownKeys ? strictCaller : appMethodCallerSchema).parse(value),
   );
 
+/** The host's repository ceiling, projected to the called installation. */
+export type KeyRepositoryScope = Readonly<{
+  /** The scoped Team key. */
+  keyId: string;
+  /** Repository names in this installation the key may reach. */
+  repositories: readonly string[] | "all";
+}>;
+
+/**
+ * The scope an App must enforce for this caller, or `undefined` when the caller
+ * is not a scoped key. A missing installation pin grants no repository, never a
+ * global fallback.
+ */
+export function callerRepositoryScope(
+  caller: AppMethodCallContext,
+): KeyRepositoryScope | undefined {
+  if (caller.actor.kind !== "team-key" || caller.repositoryScope === undefined)
+    return undefined;
+  const keyId = caller.actor.keyId;
+  const installation = caller.repositoryInstallationId;
+  if (installation === undefined) return { keyId, repositories: [] };
+  if (caller.repositoryScope.kind === "all")
+    return { keyId, repositories: "all" };
+  const prefix = `${installation}/`;
+  return {
+    keyId,
+    repositories: caller.repositoryScope.ids
+      .filter((id) => id.startsWith(prefix))
+      .map((id) => id.slice(prefix.length)),
+  };
+}
+
 function validateCaller(context: AppMethodCallContext): AppMethodCallContext {
   if (
     (context.repositoryScope !== undefined ||

@@ -234,6 +234,11 @@ export class SitePublicationError extends Schema.TaggedError<SitePublicationErro
     reason: Schema.optional(Schema.Literals(sitePublicationReasons)),
     /** The caller's own file that was refused, and why, in plain words. */
     detail: Schema.optional(Schema.String),
+    /**
+     * Set only where it is known that this attempt put nothing live and changed
+     * nobody's access. Without it an `unavailable` outcome is unknown.
+     */
+    unchanged: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 /** Published immutable Release receipt or a closed rejection. */
@@ -255,6 +260,8 @@ export type SitePublicationResult =
       code: SitePublicationCode;
       reason?: SitePublicationReason;
       detail?: string;
+      /** This attempt is known to have put nothing live. */
+      unchanged?: true;
     }>;
 
 /** Host-only additions: no tool input may choose Team, actor or quota. */
@@ -330,6 +337,12 @@ export type SiteReadResult =
   | Readonly<{
       kind: "listed";
       sites: readonly SiteInfo[];
+      /**
+       * Names held with nothing live: not published, no address and nobody can
+       * open them. Each still counts against the Team's Sites, and can be
+       * published under again or deleted.
+       */
+      unpublished?: readonly Readonly<{ siteId: string; name: string }>[];
       /** What this list never holds, whether or not there is any. */
       notice?: string;
     }>
