@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { appCallRoles, appRoleCallTarget } from "../app-vocabulary.js";
 import * as Schema from "effect/Schema";
 import { storedAppDeclarationSchema } from "../app-declaration.js";
 import { emptyAppDeclaration } from "../app-vocabulary.js";
@@ -72,6 +73,11 @@ export const fileRemovalIdCodec = appReleaseIdFamily.removal;
 
 /** Canonical Effect Schema for one Global App identifier. */
 export const appIdSchema = Schema.String.pipe(Schema.refine(isAppId));
+/** What one App call reaches: an App by id, or whichever App has a role. */
+export const appCallTargetSchema = Schema.Union([
+  appIdSchema,
+  Schema.Literals(appCallRoles.map(appRoleCallTarget)),
+]);
 
 /** Canonical Effect Schema for one immutable Release identifier. */
 export const releaseIdSchema = Schema.String.pipe(Schema.refine(isReleaseId));

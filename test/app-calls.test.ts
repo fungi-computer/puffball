@@ -1,6 +1,10 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { appDeclarationSchema, emptyAppDeclaration } from "../src/app.js";
+import {
+  appCallsSchema,
+  appDeclarationSchema,
+  emptyAppDeclaration,
+} from "../src/app.js";
 
 describe("Declared member App calls", () => {
   it("refuses a call list without the apps.call capability", () => {
@@ -50,4 +54,12 @@ it("preserves the call allowlist in the published digest-covered declaration", (
   expect(value.calls).toEqual(calls);
   const encode = Schema.encodeSync(appDeclarationSchema);
   expect(encode(value).calls).toEqual(calls);
+});
+
+it("lets a call name a job instead of an App", () => {
+  const decode = Schema.decodeUnknownResult(appCallsSchema);
+  const call = (appId: string) =>
+    decode([{ appId, methods: ["files.read"] }])._tag;
+  expect(call("role:repositories")).toBe("Success");
+  expect(call("role:nothing")).toBe("Failure");
 });

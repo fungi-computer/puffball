@@ -139,12 +139,18 @@ export {
   appCapabilityIds,
   appHandlers,
   appRoles,
+  appRoleCallTarget,
+  appRoleOfCallTarget,
+  isAppRoleCallTarget,
   appStorageScopes,
   emptyAppDeclaration,
   isEmptyAppDeclaration,
   isOwnerApprovedCapability,
   ownerApprovedCapabilities,
   resolveAppRoles,
+  appCallRoleJobs,
+  appCallRoles,
+  isAppCallRole,
 } from "./app-vocabulary.js";
 export type {
   AppBackendBinding,
@@ -158,6 +164,7 @@ export type {
   EffectiveAppRole,
   OwnerApprovedCapability,
   RoleCandidate,
+  AppCallRole,
 } from "./app-vocabulary.js";
 export type {
   AppDescription,

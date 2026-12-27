@@ -93,6 +93,7 @@ export type {
 } from "./internal/app-release-artifact-reader.js";
 export { adaptPromiseArtifactReader } from "./internal/promise-artifact-reader-adapter.js";
 export {
+  appCallTargetSchema,
   appIdSchema,
   appReadStoreResultSchema,
   appReadSchema,

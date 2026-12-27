@@ -18,7 +18,9 @@ import {
   appCapabilityIds,
   appHandlers,
   appRoles,
+  appRoleOfCallTarget,
   appStorageScopes,
+  isAppRoleCallTarget,
   type AppDeclaration,
   type AppDeclaredCommand,
 } from "./app-vocabulary.js";
@@ -157,7 +159,15 @@ export const appStorageKeySchema = Schema.declareConstructor<
 );
 
 const appCallFields = Schema.Struct({
-  appId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  appId: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(128),
+    Schema.makeFilter(
+      (target) =>
+        !isAppRoleCallTarget(target) || appRoleOfCallTarget(target) !== null,
+      { message: "An App call names an App or a known role" },
+    ),
+  ),
   methods: Schema.Array(appApiMethodNameSchema).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(16),

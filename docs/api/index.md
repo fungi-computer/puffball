@@ -2617,6 +2617,8 @@ const appRoles: readonly [
   "terminal",
   "pages",
   "settings",
+  "repositories",
+  "store",
 ];
 ```
 
@@ -2625,6 +2627,34 @@ navigation, media, Session conversations and published pages to the App the Team
 chose. `shell` selects the approved full-access shell for the Team. Extend this
 list here; the Hub role projection then requires the new role. A role's intent
 and payload wire format lives in `@fungi.computer/agar/roles`.
+
+---
+
+### appCallRoles
+
+```ts
+const appCallRoles: readonly ["repositories", "store"];
+```
+
+Every job another App can call or open by name. Each has one plain holder, or
+none.
+
+---
+
+### appCallRoleJobs
+
+```ts
+const appCallRoleJobs: object;
+```
+
+What people call each of those jobs.
+
+#### Type Declaration
+
+| Name                                              | Type             | Default value    |
+| ------------------------------------------------- | ---------------- | ---------------- |
+| <a id="property-repositories"></a> `repositories` | `"repositories"` | `"repositories"` |
+| <a id="property-store"></a> `store`               | `"the store"`    | `"the store"`    |
 
 ---
 
@@ -2961,6 +2991,93 @@ Parse a canonical local origin-relative stable route.
 [`StableRoute`](#stableroute)
 
 ## Functions
+
+### isAppCallRole()
+
+```ts
+function isAppCallRole(role): role is "repositories" | "store";
+```
+
+Whether another App can ask for this job.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `role`    | `string` |
+
+#### Returns
+
+role is "repositories" \| "store"
+
+---
+
+### appRoleCallTarget()
+
+```ts
+function appRoleCallTarget<Role>(role): `role:${Role}`;
+```
+
+The call target that means "whichever App the Team put in this role". An App id
+never holds a colon, so the two never collide in a declaration.
+
+#### Type Parameters
+
+| Type Parameter                                 |
+| ---------------------------------------------- |
+| `Role` _extends_ `"repositories"` \| `"store"` |
+
+#### Parameters
+
+| Parameter | Type   |
+| --------- | ------ |
+| `role`    | `Role` |
+
+#### Returns
+
+`` `role:${Role}` ``
+
+---
+
+### isAppRoleCallTarget()
+
+```ts
+function isAppRoleCallTarget(target): boolean;
+```
+
+Whether a call target asks for a role rather than one App.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `target`  | `string` |
+
+#### Returns
+
+`boolean`
+
+---
+
+### appRoleOfCallTarget()
+
+```ts
+function appRoleOfCallTarget(target): "repositories" | "store" | null;
+```
+
+The job a call target asks for; null for an App id or an unknown job.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `target`  | `string` |
+
+#### Returns
+
+`"repositories"` \| `"store"` \| `null`
+
+---
 
 ### requiresHumanApproval()
 

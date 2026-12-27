@@ -820,6 +820,21 @@ Canonical Effect Schema for one Global App identifier.
 
 ---
 
+### appCallTargetSchema
+
+```ts
+const appCallTargetSchema: Union<
+  readonly [
+    refine<AppId, String>,
+    Literals<("role:repositories" | "role:store")[]>,
+  ]
+>;
+```
+
+What one App call reaches: an App by id, or whichever App has a role.
+
+---
+
 ### releaseIdSchema
 
 ```ts

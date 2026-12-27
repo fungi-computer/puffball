@@ -16,15 +16,61 @@ export const appRoles = [
   "terminal",
   "pages",
   "settings",
+  "repositories",
+  "store",
 ] as const;
 /** One assignable App role. */
 export type AppRole = (typeof appRoles)[number];
+
+/**
+ * Every job another App can call or open by name. Each has one plain holder, or
+ * none.
+ */
+export const appCallRoles = [
+  "repositories",
+  "store",
+] as const satisfies readonly AppRole[];
+/** One job another App can ask for. */
+export type AppCallRole = (typeof appCallRoles)[number];
+/** What people call each of those jobs. */
+export const appCallRoleJobs = {
+  repositories: "repositories",
+  store: "the store",
+} as const satisfies Record<AppCallRole, string>;
+/** Whether another App can ask for this job. */
+export function isAppCallRole(role: string): role is AppCallRole {
+  return Object.hasOwn(appCallRoleJobs, role);
+}
+
+const appRoleCallPrefix = "role:";
+
+/**
+ * The call target that means "whichever App the Team put in this role". An App
+ * id never holds a colon, so the two never collide in a declaration.
+ */
+export function appRoleCallTarget<Role extends AppCallRole>(role: Role) {
+  return `${appRoleCallPrefix}${role}` as const;
+}
+
+/** Whether a call target asks for a role rather than one App. */
+export function isAppRoleCallTarget(target: string): boolean {
+  return target.startsWith(appRoleCallPrefix);
+}
+
+/** The job a call target asks for; null for an App id or an unknown job. */
+export function appRoleOfCallTarget(target: string): AppCallRole | null {
+  return (
+    appCallRoles.find((role) => appRoleCallTarget(role) === target) ?? null
+  );
+}
 
 /** The directory facts role resolution needs from one listed App. */
 export type RoleCandidate = Readonly<{
   surfaceId: string;
   availability: "available" | "unavailable";
   roles: readonly AppRole[];
+  /** The host's own shipped App, not one a person added. */
+  builtIn?: boolean;
 }>;
 
 /** One role's effective App and whether the Team chose it. */
@@ -34,32 +80,41 @@ export type EffectiveAppRole = Readonly<{
 }>;
 
 /**
- * Project committed role choices onto the Apps a directory lists now. A
- * choice is a routing preference, never a grant. When no choice exists, or
- * the chosen App no longer declares the role or is unavailable, the
- * effective holder is the first available listed App declaring that role
- * (see ADR "no-privileged-apps-and-app-roles").
+ * Project committed role choices onto the Apps a directory lists now. This is
+ * the one answer to who holds a job: Settings shows it and calls and opens
+ * reach it. A choice is a routing preference, never a grant.
+ *
+ * A job another App can ask for ({@link appCallRoles}) is handed people's
+ * data, so only two Apps can ever hold it: the chosen one while it is
+ * installed, or else the built-in one. Either being unavailable leaves the job
+ * unheld, and no other App takes it up by declaring the role.
+ *
+ * Every other role opens something for the person, so when the chosen App
+ * can't fill it, the first available listed App does (see ADR
+ * "no-privileged-apps-and-app-roles").
  */
 export function resolveAppRoles(
   choices: ReadonlyMap<AppRole, string>,
   candidates: readonly RoleCandidate[],
 ) {
-  const fills = (candidate: RoleCandidate, role: AppRole) =>
-    candidate.availability === "available" && candidate.roles.includes(role);
   const resolve = (role: AppRole): EffectiveAppRole => {
-    const chosen = choices.get(role);
-    const selected =
-      chosen === undefined
-        ? undefined
-        : candidates.find(
-            (candidate) =>
-              candidate.surfaceId === chosen && fills(candidate, role),
-          );
-    const effective =
-      selected ?? candidates.find((candidate) => fills(candidate, role));
+    const installed = candidates.filter(({ roles }) => roles.includes(role));
+    const able = installed.filter(
+      ({ availability }) => availability === "available",
+    );
+    const chosen = installed.find(
+      ({ surfaceId }) => surfaceId === choices.get(role),
+    );
+    let holder: RoleCandidate | undefined;
+    if (isAppCallRole(role)) {
+      const kept = chosen ?? installed.find(({ builtIn }) => builtIn === true);
+      holder = able.find((candidate) => candidate === kept);
+    } else {
+      holder = able.find((candidate) => candidate === chosen) ?? able[0];
+    }
     return {
-      surfaceId: effective?.surfaceId ?? null,
-      chosen: selected !== undefined,
+      surfaceId: holder?.surfaceId ?? null,
+      chosen: holder !== undefined && holder === chosen,
     };
   };
   // A new role in the vocabulary fails here until the directory projects it.
@@ -72,6 +127,8 @@ export function resolveAppRoles(
     terminal: resolve("terminal"),
     pages: resolve("pages"),
     settings: resolve("settings"),
+    repositories: resolve("repositories"),
+    store: resolve("store"),
   } satisfies Record<AppRole, EffectiveAppRole>;
 }
 

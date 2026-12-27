@@ -1,5 +1,15 @@
 # @fungi.computer/puffball
 
+## 0.30.0
+
+### Minor Changes
+
+- Changes since 0.29.1:
+
+  - fix(hub): never let an App nobody chose take a job another App asks for
+  - fix(hub): give a job one holder that settings and calls agree on
+  - feat(apps): ask for the job an App does, not for our App by name
+
 ## 0.29.1
 
 ### Patch Changes
