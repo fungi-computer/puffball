@@ -1,13 +1,15 @@
 import {
   abandonedByClient,
+  reportAbandonedRequest,
   markStorageRequestAbandonment,
 } from "../src/server-failure-facts.js";
 import { createD1AppReleaseStore } from "../src/cloudflare.js";
 import { createAppReleaseCatalog, parseReleaseId } from "../src/index.js";
-import { afterEach, expect, it, vi } from "vitest";
+import { describe, afterEach, expect, it, vi } from "vitest";
 import * as z from "zod";
 import {
   describeFailureChain,
+  visitorLeft,
   describeFailureFacts,
   describeZodIssues,
 } from "../src/failure-facts.js";
@@ -280,8 +282,11 @@ it("ends a truncated issue list with a +N more marker", () => {
 it("reports an abandoned App Release rejection once at info", () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const cause = new Error(
-    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  const cause = Object.assign(
+    new Error(
+      "The client has disconnected. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+    ),
+    { name: "EventCancelledError", code: "client_disconnected" },
   );
   markStorageRequestAbandonment(cause);
   reportFailure("catalog read", cause);
@@ -299,8 +304,11 @@ it("keeps a real database fault in a mixed aggregate at error level", () => {
   reportFailure(
     "catalog read",
     new AggregateError([
-      new Error(
-        "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+      Object.assign(
+        new Error(
+          "The client has disconnected. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+        ),
+        { name: "EventCancelledError", code: "client_disconnected" },
       ),
       new Error("D1_ERROR: database is locked"),
     ]),
@@ -323,8 +331,11 @@ it("requires storage evidence in addition to an aborted client signal", () => {
 it("retains abandonment through the real D1 store, decoder and catalog without changing the public failure", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  const cause = new Error(
-    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  const cause = Object.assign(
+    new Error(
+      "The client has disconnected. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+    ),
+    { name: "EventCancelledError", code: "client_disconnected" },
   );
   const reject = () => Promise.reject(cause);
   const statement = {
@@ -355,9 +366,95 @@ it("retains abandonment through the real D1 store, decoder and catalog without c
   expect(infos).toHaveBeenCalledTimes(1);
 });
 
-it("accepts only exact orphaned I/O at the storage boundary and its direct D1 wrapper", () => {
-  const runtime = new Error(
-    "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+/** celld's rejection of I/O whose event it ended, as its js.rs builds it. */
+function cancelled(reason: string, code: string): Error {
+  return Object.assign(
+    new Error(
+      `${reason}. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.`,
+      { cause: new Error(reason) },
+    ),
+    { name: "EventCancelledError", code },
+  );
+}
+
+const runtimeReasons = [
+  ["The client has disconnected", "client_disconnected"],
+  ["The runtime is shutting down", "runtime_shutdown"],
+  ["The application deployment was retired", "deployment_retired"],
+  ["Background work exceeded its 30000ms limit", "wait_until_deadline"],
+  ["The event that started this I/O has ended", "event_ended"],
+] as const;
+
+describe.each(runtimeReasons)("%s (%s)", (reason, code) => {
+  const left = code === "client_disconnected";
+  const line = left
+    ? { event: "hub_request_abandoned", level: "info", code }
+    : { event: "hub_work_cancelled", level: "warn", code };
+
+  it.each(["bare", "D1-wrapped"])("writes one named line, %s", (wrapping) => {
+    const errors = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const warnings = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    const infos = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const runtime = cancelled(reason, code);
+    const cause =
+      wrapping === "bare"
+        ? runtime
+        : new Error(`D1_ERROR: ${runtime.message}`, { cause: runtime });
+    expect(markStorageRequestAbandonment(cause)).toBe(true);
+    reportFailure("catalog read", cause);
+    reportFailure("catalog boundary", new Error("outer", { cause }));
+    expect(errors).not.toHaveBeenCalled();
+    const [written, silent] = left ? [infos, warnings] : [warnings, infos];
+    expect(silent).not.toHaveBeenCalled();
+    expect(written.mock.calls.map(([text]) => String(text))).toEqual([
+      JSON.stringify({ ...line, operation: "catalog read" }),
+    ]);
+    expect(describeFailureChain(runtime).errorCode).toBe(code);
+  });
+
+  it("needs an aborted request only for a visitor who left", () => {
+    const runtime = cancelled(reason, code);
+    markStorageRequestAbandonment(runtime);
+    const open = new Request("https://hub.test");
+    const report = vi.fn();
+    expect(reportAbandonedRequest(runtime, report, open)).toBe(!left);
+    expect(report.mock.calls).toEqual(left ? [] : [[line]]);
+    expect(abandonedByClient(undefined, runtime)).toBe(left);
+  });
+});
+
+it("names the host's own reason when it cancels beside a visitor leaving", () => {
+  const causes = [
+    cancelled("The client has disconnected", "client_disconnected"),
+    cancelled("The runtime is shutting down", "runtime_shutdown"),
+  ];
+  for (const cause of causes) markStorageRequestAbandonment(cause);
+  const report = vi.fn();
+  reportAbandonedRequest(new AggregateError(causes), report);
+  expect(report.mock.calls).toEqual([
+    [{ event: "hub_work_cancelled", level: "warn", code: "runtime_shutdown" }],
+  ]);
+});
+
+it("does not read an unknown code or the message alone as a cancellation", () => {
+  expect(markStorageRequestAbandonment(cancelled("x", "other"))).toBe(false);
+  expect(
+    markStorageRequestAbandonment(
+      new Error(cancelled("x", "client_disconnected").message),
+    ),
+  ).toBe(false);
+});
+
+it("accepts only the typed cancellation at the storage boundary and its direct D1 wrapper", () => {
+  const runtime = Object.assign(
+    new Error(
+      "The client has disconnected. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+    ),
+    { name: "EventCancelledError", code: "client_disconnected" },
   );
   const direct = new Error("D1_ERROR: query failed", { cause: runtime });
   expect(
@@ -387,4 +484,18 @@ it("accepts only exact orphaned I/O at the storage boundary and its direct D1 wr
   expect(
     abandonedByClient(request, new Error("D1_ERROR: database is locked")),
   ).toBe(false);
+});
+
+it.each(runtimeReasons)(
+  "reads an aborted request's reason: %s (%s)",
+  (reason, code) => {
+    const controller = new AbortController();
+    expect(visitorLeft(controller.signal)).toBe(false);
+    controller.abort(cancelled(reason, code));
+    expect(visitorLeft(controller.signal)).toBe(code === "client_disconnected");
+  },
+);
+
+it("takes an abort that states no host reason as the visitor leaving", () => {
+  expect(visitorLeft(AbortSignal.abort())).toBe(true);
 });

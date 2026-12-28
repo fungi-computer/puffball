@@ -8,6 +8,31 @@
 
 # server-failure-facts
 
+## Type Aliases
+
+### AbandonmentLine
+
+```ts
+type AbandonmentLine = Readonly<
+  | {
+      event: "hub_request_abandoned";
+      level: "info";
+      code: "client_disconnected";
+    }
+  | {
+      event: "hub_work_cancelled";
+      level: "warn";
+      code: Exclude<
+        (typeof runtimeCancellationCodes)[number],
+        "client_disconnected"
+      >;
+    }
+>;
+```
+
+The one line a cancelled operation gets: a visitor leaving is expected; every
+other reason is the host ending work of its own.
+
 ## Functions
 
 ### markStorageRequestAbandonment()
@@ -17,8 +42,8 @@ function markStorageRequestAbandonment(cause): boolean;
 ```
 
 Establish runtime-origin evidence at an owned D1/storage rejection boundary.
-Accept the exact orphaned-I/O rejection or its immediate D1_ERROR wrapper;
-neither outside messages nor deeper cause text establish this evidence.
+Accept the runtime's typed cancellation or its immediate D1_ERROR wrapper;
+neither messages nor deeper causes establish this evidence.
 
 #### Parameters
 
@@ -38,7 +63,7 @@ neither outside messages nor deeper cause text establish this evidence.
 function abandonedByClient(request, cause?): boolean;
 ```
 
-Trusted storage evidence identifies abandonment; a present request must also be
+Trusted storage evidence that the visitor left; a present request must also be
 aborted.
 
 #### Parameters
@@ -60,21 +85,44 @@ aborted.
 function reportAbandonedRequest(cause, report, request?): boolean;
 ```
 
-Own abandonment classification and report it once as a failure crosses wrappers.
-The caller supplies its normal log writer; messages never become log fields.
-Returns true even when an earlier boundary already reported this rejection.
+Own cancellation classification and report it once as a failure crosses
+wrappers. The caller supplies its normal log writer and writes the line's event,
+level and code; messages never become log fields. Returns true even when an
+earlier boundary already reported this rejection.
 
 #### Parameters
 
-| Parameter  | Type         |
-| ---------- | ------------ |
-| `cause`    | `unknown`    |
-| `report`   | () => `void` |
-| `request?` | `Request`    |
+| Parameter  | Type               |
+| ---------- | ------------------ |
+| `cause`    | `unknown`          |
+| `report`   | (`line`) => `void` |
+| `request?` | `Request`          |
 
 #### Returns
 
 `boolean`
+
+---
+
+### reportAbandonedAnswer()
+
+```ts
+function reportAbandonedAnswer(request, report): void;
+```
+
+Report a visitor who left a request whose answer carries no cause, unless an
+earlier boundary already reported this request.
+
+#### Parameters
+
+| Parameter | Type         |
+| --------- | ------------ |
+| `request` | `Request`    |
+| `report`  | () => `void` |
+
+#### Returns
+
+`void`
 
 ---
 

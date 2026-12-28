@@ -9,13 +9,9 @@ import { reportAbandonedRequest } from "../server-failure-facts.js";
  */
 export function reportFailure(operation: string, cause: unknown): void {
   if (
-    reportAbandonedRequest(cause, () => {
-      console.log(
-        JSON.stringify({
-          event: "hub_request_abandoned",
-          level: "info",
-          operation,
-        }),
+    reportAbandonedRequest(cause, (line) => {
+      console[line.level === "warn" ? "warn" : "log"](
+        JSON.stringify({ ...line, operation }),
       );
     })
   )

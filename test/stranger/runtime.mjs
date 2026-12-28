@@ -154,8 +154,11 @@ assert.deepEqual(
   { kind: "refused", code: "access_changed" },
 );
 
-const storageFailure = new Error(
-  "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+const storageFailure = Object.assign(
+  new Error(
+    "The client has disconnected. Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
+  ),
+  { name: "EventCancelledError", code: "client_disconnected" },
 );
 assert.equal(markStorageRequestAbandonment(storageFailure), true);
 const closed = retainRequestAbandonment(

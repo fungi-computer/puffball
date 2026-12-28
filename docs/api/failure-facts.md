@@ -82,7 +82,72 @@ One error and its causes as an event may carry them: class, facts, nested cause.
 | `name?`  | `string`                        | The error class, so a bare failure still says what kind it was. |
 | `cause?` | [`FailureChain`](#failurechain) | The error this one wraps, to three levels.                      |
 
+## Variables
+
+### runtimeCancellationCodes
+
+```ts
+const runtimeCancellationCodes: readonly [
+  "client_disconnected",
+  "runtime_shutdown",
+  "deployment_retired",
+  "wait_until_deadline",
+  "event_ended",
+];
+```
+
+Why the runtime cancelled an event's pending I/O (celld's closed codes).
+
 ## Functions
+
+### hostCancellationCode()
+
+```ts
+function hostCancellationCode(
+  cause,
+):
+  | "runtime_shutdown"
+  | "deployment_retired"
+  | "wait_until_deadline"
+  | "event_ended"
+  | undefined;
+```
+
+The code of a cancellation the host made itself, or nothing.
+
+#### Parameters
+
+| Parameter | Type      |
+| --------- | --------- |
+| `cause`   | `unknown` |
+
+#### Returns
+
+\| `"runtime_shutdown"` \| `"deployment_retired"` \| `"wait_until_deadline"` \|
+`"event_ended"` \| `undefined`
+
+---
+
+### visitorLeft()
+
+```ts
+function visitorLeft(signal): boolean;
+```
+
+Whether an incoming request ended because its visitor left. celld also aborts
+the request when the host ends it, with its own code as the reason.
+
+#### Parameters
+
+| Parameter | Type          |
+| --------- | ------------- |
+| `signal`  | `AbortSignal` |
+
+#### Returns
+
+`boolean`
+
+---
 
 ### describeZodIssues()
 

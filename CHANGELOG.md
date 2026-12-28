@@ -1,5 +1,14 @@
 # @fungi.computer/puffball
 
+## 0.30.1
+
+### Patch Changes
+
+- Changes since 0.30.0:
+
+  - fix(hub): tell a visitor leaving from the host ending a request
+  - fix(hub): name a visitor leaving and a failed instructions read
+
 ## 0.30.0
 
 ### Minor Changes

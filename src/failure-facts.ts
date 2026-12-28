@@ -75,8 +75,38 @@ const storageCategorySchema = z
 
 // Only the shapes a real driver sets: a Node system error (ECONNRESET) or a
 // Postgres SQLSTATE (57P01). Any other `code` string is not ours to log.
+/** Why the runtime cancelled an event's pending I/O (celld's closed codes). */
+export const runtimeCancellationCodes = [
+  "client_disconnected",
+  "runtime_shutdown",
+  "deployment_retired",
+  "wait_until_deadline",
+  "event_ended",
+] as const;
+
+const hostCancellationSchema = z.object({
+  code: z.enum(runtimeCancellationCodes).exclude(["client_disconnected"]),
+});
+
+/** The code of a cancellation the host made itself, or nothing. */
+export function hostCancellationCode(cause: unknown) {
+  const host = read(() => hostCancellationSchema.safeParse(cause));
+  return host.kind === "read" && host.value.success
+    ? host.value.data.code
+    : undefined;
+}
+
+/**
+ * Whether an incoming request ended because its visitor left. celld also
+ * aborts the request when the host ends it, with its own code as the reason.
+ */
+export function visitorLeft(signal: AbortSignal): boolean {
+  return signal.aborted && hostCancellationCode(signal.reason) === undefined;
+}
+
 const withCodeSchema = z.object({
   code: z.union([
+    z.enum(runtimeCancellationCodes),
     z.string().regex(/^E[A-Z0-9_]{2,31}$/u),
     z.string().regex(/^[0-9A-Z]{5}$/u),
   ]),

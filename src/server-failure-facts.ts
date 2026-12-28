@@ -1,5 +1,26 @@
 import * as z from "zod";
+import { runtimeCancellationCodes } from "./failure-facts.js";
 import { readDiagnostic as read } from "./internal/diagnostic-read.js";
+
+/**
+ * The one line a cancelled operation gets: a visitor leaving is expected; every
+ * other reason is the host ending work of its own.
+ */
+export type AbandonmentLine = Readonly<
+  | {
+      event: "hub_request_abandoned";
+      level: "info";
+      code: "client_disconnected";
+    }
+  | {
+      event: "hub_work_cancelled";
+      level: "warn";
+      code: Exclude<
+        (typeof runtimeCancellationCodes)[number],
+        "client_disconnected"
+      >;
+    }
+>;
 
 function createAbandonmentState() {
   return {
@@ -7,11 +28,10 @@ function createAbandonmentState() {
     reportedAbandonments: new WeakSet<Error | Request>(),
     diagnosticObjectSchema: z.instanceof(Object),
     aggregateCausesSchema: z.object({ errors: z.array(z.unknown()).min(1) }),
-    // celld's reject_orphaned_io message, not its cross-request misuse error.
-    abandonedIoSchema: z.object({
-      message: z.literal(
-        "Cannot perform I/O on behalf of a different request: the request that started this I/O has ended. I/O created by one request cannot be awaited from another.",
-      ),
+    // celld's typed rejection of I/O whose event it ended.
+    cancelledIoSchema: z.object({
+      name: z.literal("EventCancelledError"),
+      code: z.enum(runtimeCancellationCodes),
     }),
     d1ErrorSchema: z.object({ message: z.string().regex(/^D1_ERROR: /u) }),
   };
@@ -26,15 +46,15 @@ function abandonmentState() {
 
 /**
  * Establish runtime-origin evidence at an owned D1/storage rejection boundary.
- * Accept the exact orphaned-I/O rejection or its immediate D1_ERROR wrapper;
- * neither outside messages nor deeper cause text establish this evidence.
+ * Accept the runtime's typed cancellation or its immediate D1_ERROR wrapper;
+ * neither messages nor deeper causes establish this evidence.
  */
 export function markStorageRequestAbandonment(cause: unknown): boolean {
-  const { retainedAbandonments, abandonedIoSchema, d1ErrorSchema } =
+  const { retainedAbandonments, cancelledIoSchema, d1ErrorSchema } =
     abandonmentState();
   const marked = read(() => {
     if (!(cause instanceof Error)) return false;
-    if (abandonedIoSchema.safeParse(cause).success) {
+    if (cancelledIoSchema.safeParse(cause).success) {
       retainedAbandonments.set(cause, [cause]);
       return true;
     }
@@ -42,7 +62,7 @@ export function markStorageRequestAbandonment(cause: unknown): boolean {
     const underlying = cause.cause;
     if (
       !(underlying instanceof Error) ||
-      !abandonedIoSchema.safeParse(underlying).success
+      !cancelledIoSchema.safeParse(underlying).success
     )
       return false;
     retainedAbandonments.set(cause, [cause, underlying]);
@@ -92,36 +112,86 @@ function readAbandonedCauses(
   return nested === undefined ? undefined : [cause, ...nested];
 }
 
-/** Trusted storage evidence identifies abandonment; a present request must also be aborted. */
+/**
+ * The line for established cancellation evidence, or nothing. The host's own
+ * reason wins over a visitor's among several causes.
+ */
+function abandonmentLine(
+  causes: readonly Error[],
+): AbandonmentLine | undefined {
+  const { cancelledIoSchema } = abandonmentState();
+  let line: AbandonmentLine | undefined;
+  for (const cause of causes) {
+    const typed = read(() => cancelledIoSchema.safeParse(cause));
+    if (typed.kind !== "read" || !typed.value.success) continue;
+    const { code } = typed.value.data;
+    if (code !== "client_disconnected")
+      return { event: "hub_work_cancelled", level: "warn", code };
+    line = { event: "hub_request_abandoned", level: "info", code };
+  }
+  return line;
+}
+
+/** A visitor leaving also needs a present request to be aborted. */
+function cancellationOf(request: Request | undefined, cause: unknown) {
+  const causes = abandonedCauses(cause);
+  if (causes === undefined) return undefined;
+  const line = abandonmentLine(causes);
+  if (
+    line?.code === "client_disconnected" &&
+    request !== undefined &&
+    !request.signal.aborted
+  )
+    return undefined;
+  return line === undefined ? undefined : { line, causes };
+}
+
+/** Trusted storage evidence that the visitor left; a present request must also be aborted. */
 export function abandonedByClient(
   request: Request | undefined,
   cause?: unknown,
 ): boolean {
-  if (request !== undefined && !request.signal.aborted) return false;
-  return abandonedCauses(cause) !== undefined;
+  return cancellationOf(request, cause)?.line.code === "client_disconnected";
 }
 
 /**
- * Own abandonment classification and report it once as a failure crosses wrappers.
- * The caller supplies its normal log writer; messages never become log fields.
- * Returns true even when an earlier boundary already reported this rejection.
+ * Own cancellation classification and report it once as a failure crosses
+ * wrappers. The caller supplies its normal log writer and writes the line's
+ * event, level and code; messages never become log fields. Returns true even
+ * when an earlier boundary already reported this rejection.
  */
 export function reportAbandonedRequest(
   cause: unknown,
-  report: () => void,
+  report: (line: AbandonmentLine) => void,
   request?: Request,
 ): boolean {
-  if (!abandonedByClient(request, cause)) return false;
+  const cancellation = cancellationOf(request, cause);
+  if (cancellation === undefined) return false;
   const { reportedAbandonments } = abandonmentState();
-  const errors =
-    abandonedCauses(cause) ?? (cause instanceof Error ? [cause] : []);
-  const identities = request === undefined ? errors : [request, ...errors];
+  const identities =
+    request === undefined
+      ? cancellation.causes
+      : [request, ...cancellation.causes];
   const reported = identities.some((identity) =>
     reportedAbandonments.has(identity),
   );
   for (const identity of identities) reportedAbandonments.add(identity);
-  if (!reported) report();
+  if (!reported) report(cancellation.line);
   return true;
+}
+
+/**
+ * Report a visitor who left a request whose answer carries no cause, unless an
+ * earlier boundary already reported this request.
+ */
+export function reportAbandonedAnswer(
+  request: Request,
+  report: () => void,
+): void {
+  const { reportedAbandonments } = abandonmentState();
+  if (reportedAbandonments.has(request)) return;
+  reportedAbandonments.add(request);
+  report();
 }
 
 /**
