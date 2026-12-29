@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.30.3
+
+### Patch Changes
+
+- Changes since 0.30.2:
+
+  - fix(oyster): let a background sync run while a team stays busy
+
 ## 0.30.2
 
 ### Patch Changes

@@ -193,6 +193,19 @@ The closed result of checking a claimed job's origin in a fresh replay frame.
 
 ---
 
+### backgroundPreemptionLimit
+
+```ts
+const backgroundPreemptionLimit: 3 = 3;
+```
+
+How often in a row a host may cut a member's replay short, or turn it away, to
+let a save go first. The next try runs ahead of later saves. Each time it was
+cut short leaves a claimed job behind, so a job that must survive that allows
+this many recoveries beyond its own.
+
+---
+
 ### memberLaneSchema
 
 ```ts

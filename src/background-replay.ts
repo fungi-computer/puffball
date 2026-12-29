@@ -130,6 +130,14 @@ export async function admitClaimedOrigin(
 
 export { memberLane };
 
+/**
+ * How often in a row a host may cut a member's replay short, or turn it away,
+ * to let a save go first. The next try runs ahead of later saves. Each time it
+ * was cut short leaves a claimed job behind, so a job that must survive that
+ * allows this many recoveries beyond its own.
+ */
+export const backgroundPreemptionLimit = 3;
+
 /** The shape of a member lane as a persisted queue key; it names no member by itself. */
 export const memberLaneSchema = z
   .string()
