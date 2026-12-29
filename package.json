@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/puffball",
-  "version": "0.30.4",
+  "version": "0.30.5",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Immutable App/Release catalog with verified public website delivery",
   "type": "module",
@@ -86,6 +86,10 @@
     "./push-waiting-notice": {
       "types": "./dist/push-waiting-notice.d.ts",
       "import": "./dist/push-waiting-notice.js"
+    },
+    "./workflow-chain-notice": {
+      "types": "./dist/workflow-chain-notice.d.ts",
+      "import": "./dist/workflow-chain-notice.js"
     },
     "./seller-closure-notice": {
       "types": "./dist/seller-closure-notice.d.ts",

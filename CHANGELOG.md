@@ -1,5 +1,14 @@
 # @fungi.computer/puffball
 
+## 0.30.5
+
+### Patch Changes
+
+- Changes since 0.30.4:
+
+  - fix(hub): name the Workflow in a push-loop notice and repeat it daily
+  - fix(hub): close the gaps in Workflow pushes to Bonsai
+
 ## 0.30.4
 
 ### Patch Changes

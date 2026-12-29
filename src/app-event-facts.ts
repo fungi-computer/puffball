@@ -24,8 +24,8 @@ const appEventGitSourceSchema = z.strictObject({
   repository: gitRepositoryNameSchema,
   updates: z.array(gitRefUpdateSchema).min(1).max(256),
   providerRepository: gitRepositoryNameSchema,
-  /** The Workflow whose step pushed; its own triggers do not start again. */
-  writerWorkflowId: identity.optional(),
+  /** The run whose step pushed; its Workflow's own triggers do not start again. */
+  writerRunId: identity.optional(),
 });
 /** Host-attested repository origin of an accepted push fact. */
 export type AppEventGitSource = NonNullable<AppEventFact["gitSource"]>;

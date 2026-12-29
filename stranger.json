@@ -114,6 +114,8 @@
     "package/dist/publisher.js",
     "package/dist/push-waiting-notice.d.ts",
     "package/dist/push-waiting-notice.js",
+    "package/dist/workflow-chain-notice.d.ts",
+    "package/dist/workflow-chain-notice.js",
     "package/dist/safety-takedown.d.ts",
     "package/dist/safety-takedown.js",
     "package/dist/seller-closure-notice.d.ts",
