@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.30.4
+
+### Patch Changes
+
+- Changes since 0.30.3:
+
+  - fix(hub): let workflows only read Bonsai repositories for now
+
 ## 0.30.3
 
 ### Patch Changes

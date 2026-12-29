@@ -98,6 +98,7 @@ const appEventFactSchema: ZodObject<
             >
           >;
           providerRepository: ZodString;
+          writerWorkflowId: ZodOptional<ZodString>;
         },
         $strict
       >
