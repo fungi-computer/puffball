@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.30.7
+
+### Patch Changes
+
+- Changes since 0.30.6:
+
+  - fix(sites): refuse a publication whose files moved or may be unsaved
+
 ## 0.30.6
 
 ### Patch Changes

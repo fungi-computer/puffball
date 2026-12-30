@@ -202,9 +202,9 @@ export type SitePublicationReceiptRequest = Schema.Schema.Type<
   typeof sitePublicationReceiptRequestSchema
 >;
 
-/** `node_modules` is not synced from a machine, so its saved files go unchecked. */
+/** `node_modules` is not synced from a running Computer, so its saved files go unchecked. */
 export const uncheckedFilesNotice =
-  "node_modules changes are not synced from the machine, so files copied from there were not checked.";
+  "node_modules changes are not synced from the running Computer, so files copied from there were not checked.";
 
 /** Whether a path, or anything above it, is a `node_modules` folder. */
 export const inNodeModules = (path: string): boolean =>
