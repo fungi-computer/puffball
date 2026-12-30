@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.30.6
+
+### Patch Changes
+
+- Changes since 0.30.5:
+
+  - fix(sites): repair reviewed faults in current-file publication checks
+
 ## 0.30.5
 
 ### Patch Changes

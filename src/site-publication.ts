@@ -183,6 +183,8 @@ export const sitePublicationRequestSchema = Schema.Struct({
     ),
   ),
   bundle: siteBundleSchema,
+  /** The captured source itself is inside `node_modules`: bundle paths cannot say. */
+  fromNodeModules: Schema.optionalKey(Schema.Literal(true)),
 });
 /** Parsed publication request, without host principal or quota fields. */
 export type SitePublicationRequest = Schema.Schema.Type<
@@ -193,11 +195,42 @@ export const sitePublicationReceiptRequestSchema = Schema.Struct({
   name: siteNameSchema,
   requestId: sitePublicationRequestSchema.fields.requestId,
   intentDigest: sha256DigestSchema,
+  fromNodeModules: sitePublicationRequestSchema.fields.fromNodeModules,
 });
 /** Site name, publication request key and captured tool-intent digest. */
 export type SitePublicationReceiptRequest = Schema.Schema.Type<
   typeof sitePublicationReceiptRequestSchema
 >;
+
+/** `node_modules` is not synced from a machine, so its saved files go unchecked. */
+export const uncheckedFilesNotice =
+  "node_modules changes are not synced from the machine, so files copied from there were not checked.";
+
+/** Whether a path, or anything above it, is a `node_modules` folder. */
+export const inNodeModules = (path: string): boolean =>
+  path.split("/").includes("node_modules");
+
+/** Whether a captured publication carries files that went unchecked. */
+export const carriesUncheckedFiles = (
+  request: Pick<SitePublicationRequest, "bundle" | "fromNodeModules">,
+): boolean =>
+  request.fromNodeModules === true ||
+  (request.bundle.kind === "static" &&
+    request.bundle.files.some((file) => inNodeModules(file.path)));
+
+/** Keep any notice the result already has, and say this one after it. */
+export const withUncheckedFilesNotice = <Result extends SitePublicationResult>(
+  result: Result,
+): Result =>
+  result.kind !== "published"
+    ? result
+    : {
+        ...result,
+        notice:
+          result.notice === undefined
+            ? uncheckedFilesNotice
+            : `${result.notice} ${uncheckedFilesNotice}`,
+      };
 
 /** Closed rejection vocabulary for publication and retry lookup. */
 export const sitePublicationCodes = [
@@ -252,7 +285,7 @@ export type SitePublicationResult =
       url: string;
       visibility: SiteAudience;
       releaseId: string;
-      /** Set when this publication let more people open the Site than before. */
+      /** What the person should be told along with the link. */
       notice?: string;
     }>
   | Readonly<{

@@ -917,6 +917,7 @@ const sitePublicationRequestSchema: Struct<{
       }>,
     ]
   >;
+  fromNodeModules: optionalKey<Literal<true>>;
 }>;
 ```
 
@@ -931,11 +932,23 @@ const sitePublicationReceiptRequestSchema: Struct<{
   name: String;
   requestId: String;
   intentDigest: refine<Sha256Digest, String>;
+  fromNodeModules: optionalKey<Literal<true>>;
 }>;
 ```
 
 Retry lookup and capacity admission identify the Site without waking its
 Computer.
+
+---
+
+### uncheckedFilesNotice
+
+```ts
+const uncheckedFilesNotice: "node_modules changes are not synced from the machine, so files copied from there were not checked." =
+  "node_modules changes are not synced from the machine, so files copied from there were not checked.";
+```
+
+`node_modules` is not synced from a machine, so its saved files go unchecked.
 
 ---
 
@@ -1149,3 +1162,69 @@ Static media vocabulary; executable server sources never enter a folder bundle.
 #### Returns
 
 `boolean`
+
+---
+
+### inNodeModules()
+
+```ts
+function inNodeModules(path): boolean;
+```
+
+Whether a path, or anything above it, is a `node_modules` folder.
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `path`    | `string` |
+
+#### Returns
+
+`boolean`
+
+---
+
+### carriesUncheckedFiles()
+
+```ts
+function carriesUncheckedFiles(request): boolean;
+```
+
+Whether a captured publication carries files that went unchecked.
+
+#### Parameters
+
+| Parameter | Type                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `request` | `Pick`\<[`SitePublicationRequest`](#sitepublicationrequest), `"bundle"` \| `"fromNodeModules"`\> |
+
+#### Returns
+
+`boolean`
+
+---
+
+### withUncheckedFilesNotice()
+
+```ts
+function withUncheckedFilesNotice<Result>(result): Result;
+```
+
+Keep any notice the result already has, and say this one after it.
+
+#### Type Parameters
+
+| Type Parameter                                                       |
+| -------------------------------------------------------------------- |
+| `Result` _extends_ [`SitePublicationResult`](#sitepublicationresult) |
+
+#### Parameters
+
+| Parameter | Type     |
+| --------- | -------- |
+| `result`  | `Result` |
+
+#### Returns
+
+`Result`
