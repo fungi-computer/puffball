@@ -47,6 +47,7 @@ const appMethodCallContextSchema: declareConstructor<
           kind: "team-key";
           keyId: string;
         };
+    memberWindow?: true;
     backgroundLane?: string;
     backgroundOrigin?: {
       method: string;
@@ -107,6 +108,7 @@ const appMethodCallContextSchema: declareConstructor<
           kind: "team-key";
           keyId: string;
         };
+    memberWindow?: true;
     backgroundLane?: string;
     backgroundOrigin?: {
       method: string;
@@ -168,6 +170,7 @@ const appMethodCallContextSchema: declareConstructor<
           kind: "team-key";
           keyId: string;
         };
+    memberWindow?: true;
     backgroundLane?: string;
     backgroundOrigin?: {
       method: string;

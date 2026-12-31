@@ -92,6 +92,8 @@ export const appMethodCallerSchema = z.object({
   /** Installation selected by the host for repository-scoped attribution. */
   repositoryInstallationId: z.optional(identity),
   actor: hostActorSchema,
+  /** The host identified this as a member's own App-page call, not another App, Workflow or job. */
+  memberWindow: z.optional(z.literal(true)),
   /** Host-attested enqueue eligibility for this ordinary write; absent otherwise. */
   backgroundLane: z.optional(
     z.string().check(z.minLength(8), z.maxLength(263)),

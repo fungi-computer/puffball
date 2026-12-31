@@ -1,5 +1,13 @@
 # @fungi.computer/puffball
 
+## 0.30.8
+
+### Patch Changes
+
+- Changes since 0.30.7:
+
+  - fix(prints): preserve stored video and verify generated ancestry
+
 ## 0.30.7
 
 ### Patch Changes
