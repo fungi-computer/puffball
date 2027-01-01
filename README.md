@@ -167,6 +167,23 @@ See [Method discovery](#method-discovery) and
 
 See [Native SQLite test adapter](#native-sqlite-test-adapter).
 
+### Remove a Site pack's capacity without racing publication
+
+`createD1SitePublications` from `./cloudflare` owns Site reservations and their
+capacity fence. `reserve` captures the host's `capacityRevision` with its limit.
+`removePackCapacity` records one yes or no for the Team, pack and attempt
+revision, counting unpublished reservations as well as published Sites.
+Repeating that attempt returns the saved decision rather than counting again. A
+newer fence refuses a stale allowance, including a request that omits its
+revision; updating an existing Site does not need another place.
+
+The host must coordinate this decision with its money owner. Fungi's Billing
+freezes the paid month first and returns its original credit allocations only
+after a durable yes. The catalog owns neither refund policy nor credit. Apply
+App Release migrations through the maintained host deployment path. Once returns
+begin, old Publisher binaries that ignore this fence are not safe rollback
+targets; deploy return-aware owners together and recover forward.
+
 ## Reference
 
 ### Overview

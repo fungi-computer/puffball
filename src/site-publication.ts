@@ -250,12 +250,14 @@ export type SitePublicationCode = (typeof sitePublicationCodes)[number];
  * `site_name_closed`: a deleted Site had this name, and a deleted name never
  * reopens; the caller picks another.
  * `public_site_limit`: the Site may exist, but not open to everyone.
+ * `site_allowance_changed`: retry publication with a fresh allowance, not a pack.
  */
 export const sitePublicationReasons = [
   "agent_not_granted",
   "site_link_keyring_missing",
   "site_name_closed",
   "public_site_limit",
+  "site_allowance_changed",
 ] as const;
 /** One closed refusal reason. */
 export type SitePublicationReason = (typeof sitePublicationReasons)[number];
@@ -307,6 +309,8 @@ export type AdmittedSitePublication = SitePublicationRequest &
     teamOrigin?: string | undefined;
     /** How many Sites the Team can have; null when no number holds. */
     siteLimit: number | null;
+    /** Billing's atomic allowance revision. Absence/null never bypasses a native fence. */
+    capacityRevision?: number | null;
     /** The conversation the Agent published from, when there is one. */
     conversation: Readonly<{ agentId: string; sessionId: string }> | null;
     /** How many of them may be public; null when no number holds. */

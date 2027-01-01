@@ -1,5 +1,15 @@
 # @fungi.computer/puffball
 
+## 0.31.0
+
+### Minor Changes
+
+- Changes since 0.30.9:
+
+  - fix(puffball): preserve line-oriented fresh catalog DDL
+  - fix(billing): preserve owner intent and readable return history
+  - feat(billing): return the latest paid month of a Site pack
+
 ## 0.30.9
 
 ### Patch Changes

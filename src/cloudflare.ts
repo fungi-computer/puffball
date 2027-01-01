@@ -1110,6 +1110,16 @@ export function createTeamAppReleaseErasure(
         .bind(teamId)
         .run();
       if (!released.success) throw new Error("App Release file hold remains");
+      await database.batch([
+        database
+          .prepare("DELETE FROM app_release_site_pack_undos WHERE team_id=?")
+          .bind(teamId),
+        database
+          .prepare(
+            "DELETE FROM app_release_site_capacity_fences WHERE team_id=?",
+          )
+          .bind(teamId),
+      ]);
       // Last: a suspended Team's Sites stay offline until none are left.
       const forgotten = await database
         .prepare("DELETE FROM app_release_offline_teams WHERE team_id=?")
@@ -1269,6 +1279,8 @@ CREATE TABLE app_release_site_publications (team_id TEXT NOT NULL, request_id TE
 CREATE UNIQUE INDEX app_release_site_link_digests ON app_release_public_surfaces(site_link_digest) WHERE site_link_digest IS NOT NULL;
 CREATE TABLE app_release_site_traffic (public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id), day TEXT NOT NULL CHECK(day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), requests INTEGER NOT NULL CHECK(requests>=0), PRIMARY KEY(public_surface_id,day)) STRICT;
 CREATE TABLE app_release_offline_teams (team_id TEXT PRIMARY KEY CHECK(length(team_id) BETWEEN 1 AND 256), since INTEGER NOT NULL) STRICT;
+CREATE TABLE app_release_site_capacity_fences (team_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0)) STRICT;
+CREATE TABLE app_release_site_pack_undos (team_id TEXT NOT NULL, pack_id TEXT NOT NULL, attempt_revision INTEGER NOT NULL CHECK(attempt_revision>0), removed INTEGER NOT NULL CHECK(removed IN (0,1)), PRIMARY KEY(team_id,pack_id,attempt_revision)) STRICT;
 CREATE TABLE app_release_site_operations (team_id TEXT NOT NULL, request_id TEXT NOT NULL, public_surface_id TEXT NOT NULL REFERENCES app_release_public_surfaces(public_surface_id), request_digest TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(team_id,request_id)) STRICT;
 
 CREATE INDEX app_release_transitions_selected_surface_idx ON app_release_transitions (public_surface_id, operation_kind, sequence DESC) WHERE operation_kind IN ('promotion', 'rollback');

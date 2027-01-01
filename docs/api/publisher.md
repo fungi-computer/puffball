@@ -89,7 +89,8 @@ readonly optional reason?:
   | "agent_not_granted"
   | "site_link_keyring_missing"
   | "site_name_closed"
-  | "public_site_limit";
+  | "public_site_limit"
+  | "site_allowance_changed";
 ```
 
 ###### Inherited from
@@ -410,6 +411,7 @@ type AdmittedSitePublication = SitePublicationRequest &
     asker: string | null;
     teamOrigin?: string;
     siteLimit: number | null;
+    capacityRevision?: number | null;
     conversation: Readonly<{
       agentId: string;
       sessionId: string;
@@ -978,6 +980,7 @@ const sitePublicationReasons: readonly [
   "site_link_keyring_missing",
   "site_name_closed",
   "public_site_limit",
+  "site_allowance_changed",
 ];
 ```
 
@@ -986,6 +989,7 @@ Which check refused, when the coarse code does not say. Closed and free of ids.
 not given this Agent the Team Git "Publish Apps" permission. `site_name_closed`:
 a deleted Site had this name, and a deleted name never reopens; the caller picks
 another. `public_site_limit`: the Site may exist, but not open to everyone.
+`site_allowance_changed`: retry publication with a fresh allowance, not a pack.
 
 ---
 

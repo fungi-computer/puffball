@@ -312,6 +312,69 @@ function deliveryKeys(input: SiteLookup): readonly string[] {
 /** Native reservation only. Releases and promotions still use the catalog owner. */
 export function createD1SitePublications(database: AppReleaseD1Database) {
   return {
+    /** One capacity decision per Billing freeze. This transaction meets the
+     * reservation transaction below, including Sites not published yet. */
+    removePackCapacity(
+      input: Readonly<{
+        teamId: string;
+        packId: string;
+        attemptRevision: number;
+        revision: number;
+        limit: number;
+      }>,
+    ): Effect.Effect<boolean, SitePublicationError> {
+      return Effect.tryPromise({
+        catch: failure,
+        try: async () => {
+          if (
+            input.revision < input.attemptRevision ||
+            input.attemptRevision <= 0 ||
+            !Number.isSafeInteger(input.limit) ||
+            input.limit < 0
+          )
+            throw new SitePublicationError({ code: "invalid" });
+          await database.batch([
+            database
+              .prepare(
+                `INSERT INTO app_release_site_pack_undos(team_id,pack_id,attempt_revision,removed)
+              SELECT ?1,?2,?3,(SELECT count(*) FROM app_release_public_surfaces
+                WHERE publisher_team_id=?1 AND site_name IS NOT NULL AND site_deleted=0)<=?4
+              ON CONFLICT DO NOTHING`,
+              )
+              .bind(
+                input.teamId,
+                input.packId,
+                input.attemptRevision,
+                input.limit,
+              ),
+            database
+              .prepare(
+                `INSERT INTO app_release_site_capacity_fences(team_id,revision)
+              SELECT ?1,?4 WHERE EXISTS(SELECT 1 FROM app_release_site_pack_undos
+                WHERE team_id=?1 AND pack_id=?2 AND attempt_revision=?3 AND removed=1)
+              ON CONFLICT(team_id) DO UPDATE SET revision=MAX(revision,excluded.revision)`,
+              )
+              .bind(
+                input.teamId,
+                input.packId,
+                input.attemptRevision,
+                input.revision,
+              ),
+          ]);
+          const row = await database
+            .prepare(
+              "SELECT removed FROM app_release_site_pack_undos WHERE team_id=? AND pack_id=? AND attempt_revision=?",
+            )
+            .bind(input.teamId, input.packId, input.attemptRevision)
+            .first();
+          return (
+            Schema.decodeUnknownSync(
+              Schema.Struct({ removed: Schema.Literals([0, 1]) }),
+            )(row).removed === 1
+          );
+        },
+      });
+    },
     /** Current Site selection only; ordinary and historical App routes grant no Site access. */
     delivery(
       input: SiteLookup,
@@ -890,6 +953,8 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
       limit: number | null;
       /** The addresses a new Site may take, best first; it keeps the one it gets. */
       labels: readonly string[];
+      /** Null for a host without Billing; it cannot bypass an existing fence. */
+      capacityRevision: number | null;
     }): Effect.Effect<
       SitePublicationReservation &
         /** False when this request was here before. */
@@ -941,6 +1006,8 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   `INSERT INTO app_release_apps(app_id)
             SELECT ? WHERE EXISTS(SELECT 1 FROM app_release_route_policy WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM app_release_public_surfaces WHERE (publisher_team_id=? AND site_name=?) OR route_key=?)
             AND (SELECT count(*) FROM app_release_public_surfaces WHERE publisher_team_id=? AND site_name IS NOT NULL AND site_deleted=0) < ?
+            AND NOT EXISTS(SELECT 1 FROM app_release_site_capacity_fences
+              WHERE team_id=? AND revision>COALESCE(?,0))
             AND NOT EXISTS(SELECT 1 FROM app_release_site_publications WHERE team_id=? AND request_id=?)
             ON CONFLICT DO NOTHING`,
                 )
@@ -951,6 +1018,8 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   publicRouteKey(route),
                   input.teamId,
                   input.limit ?? Number.MAX_SAFE_INTEGER,
+                  input.teamId,
+                  input.capacityRevision,
                   input.teamId,
                   input.requestId,
                 ),
@@ -1024,6 +1093,19 @@ export function createD1SitePublications(database: AppReleaseD1Database) {
                   .bind(input.teamId)
                   .first(),
               );
+              const stale = await database
+                .prepare(
+                  "SELECT 1 FROM app_release_site_capacity_fences WHERE team_id=? AND revision>COALESCE(?,0)",
+                )
+                .bind(input.teamId, input.capacityRevision)
+                .first();
+              if (stale !== null)
+                throw new SitePublicationError({
+                  code: "limit",
+                  reason: "site_allowance_changed",
+                  detail:
+                    "The Team's Site allowance changed. Publish again with a fresh allowance.",
+                });
               if (overLimit(count.total, input.limit))
                 throw new SitePublicationError({ code: "limit" });
               if (index === input.labels.length - 1) throw cause;
